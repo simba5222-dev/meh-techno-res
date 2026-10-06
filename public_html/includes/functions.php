@@ -622,14 +622,19 @@ function normalize_phone(?string $phone): ?string
 }
 
 /** Сгенерировать одноразовый код привязки MAX-аккаунта (срок — 30 минут) */
-function create_max_link_code(int $userId, int $createdBy): string
+function create_max_link_code(int $userId, int $createdBy): ?string
 {
     $code = (string) random_int(100000, 999999);
-    $stmt = db()->prepare(
-        'INSERT INTO max_link_codes (user_id, code, created_by, expires_at) VALUES (?,?,?, DATE_ADD(NOW(), INTERVAL 30 MINUTE))'
-    );
-    $stmt->execute([$userId, $code, $createdBy]);
-    return $code;
+    try {
+        $stmt = db()->prepare(
+            'INSERT INTO max_link_codes (user_id, code, created_by, expires_at) VALUES (?,?,?, DATE_ADD(NOW(), INTERVAL 30 MINUTE))'
+        );
+        $stmt->execute([$userId, $code, $createdBy]);
+        return $code;
+    } catch (PDOException $ex) {
+        // max_link_codes появляется миграцией archive/db-2026-10-07/migration_max_link_codes.sql.
+        return null;
+    }
 }
 
 /**
@@ -639,8 +644,13 @@ function create_max_link_code(int $userId, int $createdBy): string
 function consume_max_link_code(string $code, string $maxUserId): array
 {
     $pdo = db();
-    $stmt = $pdo->prepare('SELECT * FROM max_link_codes WHERE code = ? AND used_at IS NULL AND expires_at > NOW()');
-    $stmt->execute([$code]);
+    try {
+        $stmt = $pdo->prepare('SELECT * FROM max_link_codes WHERE code = ? AND used_at IS NULL AND expires_at > NOW()');
+        $stmt->execute([$code]);
+    } catch (PDOException $ex) {
+        // max_link_codes появляется миграцией archive/db-2026-10-07/migration_max_link_codes.sql.
+        return ['ok' => false, 'user' => null, 'error' => 'not_ready'];
+    }
     $row = $stmt->fetch();
     if (!$row) {
         return ['ok' => false, 'user' => null, 'error' => 'code_invalid_or_expired'];
@@ -716,12 +726,16 @@ function similar_unlinked_names(string $fullName, int $excludeUserId): array
         return [];
     }
 
-    $stmt = db()->prepare(
-        "SELECT u.id, u.full_name FROM users u
-         LEFT JOIN user_max_accounts uma ON uma.user_id = u.id
-         WHERE u.id != ? AND u.is_active = 1 AND u.role IN ('mechanic','fitter') AND uma.id IS NULL"
-    );
-    $stmt->execute([$excludeUserId]);
+    try {
+        $stmt = db()->prepare(
+            "SELECT u.id, u.full_name FROM users u
+             LEFT JOIN user_max_accounts uma ON uma.user_id = u.id
+             WHERE u.id != ? AND u.is_active = 1 AND u.role IN ('mechanic','fitter') AND uma.id IS NULL"
+        );
+        $stmt->execute([$excludeUserId]);
+    } catch (PDOException $ex) {
+        return [];
+    }
 
     $matches = [];
     foreach ($stmt->fetchAll() as $row) {

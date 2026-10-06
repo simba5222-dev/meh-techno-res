@@ -38,6 +38,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'generate_max_code') {
     csrf_verify();
     $newLinkCode = create_max_link_code($id, (int) $admin['id']);
+    if (!$newLinkCode) {
+        flash('error', 'В базе ещё нет таблицы для кодов привязки (нужна миграция БД).');
+    }
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
 

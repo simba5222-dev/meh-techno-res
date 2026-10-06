@@ -37,10 +37,16 @@ if ($action === 'register') {
         json_fail('missing_fields', 400);
     }
 
-    $row = db()->prepare(
-        'SELECT u.* FROM users u JOIN user_max_accounts uma ON uma.user_id = u.id WHERE uma.max_user_id = ?'
-    );
-    $row->execute([$maxUserId]);
+    // user_max_accounts появляется миграцией archive/db-2026-10-07/migration_max_accounts.sql —
+    // без неё регистрация пока недоступна, отвечаем понятной ошибкой, а не падаем.
+    try {
+        $row = db()->prepare(
+            'SELECT u.* FROM users u JOIN user_max_accounts uma ON uma.user_id = u.id WHERE uma.max_user_id = ?'
+        );
+        $row->execute([$maxUserId]);
+    } catch (PDOException $ex) {
+        json_fail('not_ready', 503);
+    }
     $existing = $row->fetch();
     if ($existing) {
         echo json_encode(['ok' => true, 'already_registered' => true, 'full_name' => $existing['full_name']], JSON_UNESCAPED_UNICODE);
@@ -54,10 +60,12 @@ if ($action === 'register') {
         $stmt = $pdo->prepare("INSERT INTO users (full_name, role, can_login, auto_created) VALUES (?, 'fitter', 0, 1)");
         $stmt->execute([$fullName]);
         $newId = (int) $pdo->lastInsertId();
-        add_user_max_account($newId, $maxUserId, null, 'через кнопку «Регистрация» в MAX');
+        if (!add_user_max_account($newId, $maxUserId, null, 'через кнопку «Регистрация» в MAX')) {
+            throw new RuntimeException('user_max_accounts недоступна');
+        }
         $pdo->commit();
         echo json_encode(['ok' => true, 'full_name' => $fullName], JSON_UNESCAPED_UNICODE);
-    } catch (PDOException $ex) {
+    } catch (Exception $ex) {
         $pdo->rollBack();
         json_fail('save_failed', 500);
     }
@@ -91,13 +99,23 @@ if ($maxUserId === '' || $text === '' || $maxMessageId === '' || $maxChatId === 
     json_fail('missing_fields', 400);
 }
 
-$stmt = db()->prepare(
-    "SELECT u.* FROM users u
-     JOIN user_max_accounts uma ON uma.user_id = u.id
-     WHERE uma.max_user_id = ? AND u.role IN ('mechanic','fitter') AND u.is_active = 1"
-);
-$stmt->execute([$maxUserId]);
-$sender = $stmt->fetch();
+// user_max_accounts появляется миграцией archive/db-2026-10-07/migration_max_accounts.sql —
+// до её применения ищем по старому единственному полю users.max_user_id.
+try {
+    $stmt = db()->prepare(
+        "SELECT u.* FROM users u
+         JOIN user_max_accounts uma ON uma.user_id = u.id
+         WHERE uma.max_user_id = ? AND u.role IN ('mechanic','fitter') AND u.is_active = 1"
+    );
+    $stmt->execute([$maxUserId]);
+    $sender = $stmt->fetch();
+} catch (PDOException $ex) {
+    $stmt = db()->prepare(
+        "SELECT * FROM users WHERE max_user_id = ? AND role IN ('mechanic','fitter') AND is_active = 1"
+    );
+    $stmt->execute([$maxUserId]);
+    $sender = $stmt->fetch();
+}
 
 if (!$sender) {
     json_fail('unlinked_sender', 404);
