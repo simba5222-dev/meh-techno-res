@@ -27,8 +27,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'set_r
         $rateCode = 'full';
     }
     try {
+        $beforeStmt = db()->prepare('SELECT rate_fraction FROM daily_reports WHERE user_id = ? AND report_date = ?');
+        $beforeStmt->execute([$targetUserId, $date]);
+        $oldRate = $beforeStmt->fetchColumn();
+        $oldRate = $oldRate !== false ? ($oldRate ?: 'full') : null;
+
         $upd = db()->prepare('UPDATE daily_reports SET rate_fraction = ? WHERE user_id = ? AND report_date = ?');
         $upd->execute([$rateCode, $targetUserId, $date]);
+
+        if ($oldRate !== null && $oldRate !== $rateCode) {
+            log_daily_report_change($targetUserId, $date, (int) $user['id'], $oldRate, $rateCode, null, null);
+        }
         flash('success', 'Доля ставки сохранена.');
     } catch (PDOException $ex) {
         // Столбец rate_fraction появляется миграцией archive/db-2026-10-05/ —
@@ -59,6 +68,7 @@ $messages = $msgStmt->fetchAll();
 $isOwn = $targetUserId === (int) $user['id'];
 $backUrl = 'timesheet.php?year=' . (int) substr($date, 0, 4) . '&month=' . (int) substr($date, 5, 2);
 $returnParam = 'daily_report_view.php?user_id=' . $targetUserId . '&date=' . $date;
+$changeLog = is_admin() ? daily_report_log($targetUserId, $date) : [];
 
 // Доля ставки — одна на весь день (daily_reports.rate_fraction), а не на
 // каждое проверяемое сообщение. Если за день несколько сообщений из MAX,
@@ -199,5 +209,38 @@ require __DIR__ . '/includes/header.php';
         <p class="empty-cell">За этот день ничего не отмечено: ни своего отчёта, ни сообщений из MAX.</p>
     <?php endif; ?>
 </div>
+
+<?php if (is_admin()): ?>
+    <h2>История изменений</h2>
+    <?php if (!$changeLog): ?>
+        <p class="hint">Пока не менялось — либо изменений не было, либо ещё не применена миграция
+            <code>archive/db-2026-10-06/migration_daily_report_log.sql</code>.</p>
+    <?php else: ?>
+        <div class="table-wrap">
+        <table class="data-table">
+            <thead><tr><th>Когда</th><th>Кто</th><th>Доля ставки</th><th>Проверка</th><th>Комментарий</th></tr></thead>
+            <tbody>
+            <?php foreach ($changeLog as $l): ?>
+                <tr>
+                    <td><?= fmt_datetime($l['created_at']) ?></td>
+                    <td><?= e($l['changed_by_name']) ?></td>
+                    <td>
+                        <?php if ($l['new_rate_fraction']): ?>
+                            <?= e(rate_fraction_label($l['old_rate_fraction'] ?? '—')) ?> → <b><?= e(rate_fraction_label($l['new_rate_fraction'])) ?></b>
+                        <?php else: ?>—<?php endif; ?>
+                    </td>
+                    <td>
+                        <?php if ($l['new_review_status']): ?>
+                            <?= $l['old_review_status'] ? e(daily_report_review_label($l['old_review_status'])) : '—' ?> → <b><?= e(daily_report_review_label($l['new_review_status'])) ?></b>
+                        <?php else: ?>—<?php endif; ?>
+                    </td>
+                    <td class="report-summary-cell"><?= $l['comment'] ? nl2br(e($l['comment'])) : '—' ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+        </div>
+    <?php endif; ?>
+<?php endif; ?>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>

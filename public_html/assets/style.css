@@ -21,6 +21,15 @@
 
 * { box-sizing: border-box; }
 
+/* Атрибут hidden должен побеждать всегда. Без этого правила любой класс со
+   своим display (например .review-step-rate{display:flex}, .inline-form-row
+   { display:flex }) незаметно перебивает hidden — элемент виден, хотя в
+   разметке стоит hidden, а JS его так и не раскрывал. Ровно это молчком
+   ломало переключение «Доля ставки» на карточке отчёта: виден был сразу
+   весь блок, вместо вердикта в скрытую форму уходила пустая строка, и
+   сервер отвечал «Не переданы данные проверки» (найдено 06.10.2026). */
+[hidden] { display: none !important; }
+
 body {
     margin: 0;
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;

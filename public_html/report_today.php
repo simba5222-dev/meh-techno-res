@@ -85,6 +85,12 @@ if ($canReview) {
     $pendingSiteReports = $pendingSiteStmt->fetchAll();
 }
 
+// Доля ставки — одна на день, а сообщение из MAX и отчёт с сайта у одного
+// и того же человека за один день могут оба ждать проверки. Как и на
+// карточке дня, спрашиваем долю ровно один раз на пару (сотрудник, дата),
+// не на каждую форму.
+$rateAskedFor = [];
+
 require __DIR__ . '/includes/header.php';
 ?>
 <div class="page-head">
@@ -131,6 +137,8 @@ require __DIR__ . '/includes/header.php';
                         <button type="button" class="btn btn-warn" data-verdict="partial">Частично</button>
                         <button type="button" class="btn btn-danger" data-verdict="rejected">Не принято</button>
                     </div>
+                    <?php $rateKey = $r['user_id'] . ':' . $r['report_date']; ?>
+                    <?php if (empty($rateAskedFor[$rateKey])): $rateAskedFor[$rateKey] = true; ?>
                     <div class="review-step-rate" hidden>
                         <label>Доля ставки за день
                             <select class="rate-select">
@@ -142,6 +150,7 @@ require __DIR__ . '/includes/header.php';
                         <button type="button" class="btn btn-primary" data-rate-confirm>Подтвердить</button>
                         <button type="button" class="btn" data-rate-cancel>Назад</button>
                     </div>
+                    <?php endif; ?>
                 </form>
             <?php else: ?>
                 <form method="post" action="max_report_review.php" class="inline-form-row">
@@ -180,6 +189,8 @@ require __DIR__ . '/includes/header.php';
                         <button type="button" class="btn btn-warn" data-verdict="partial">Частично</button>
                         <button type="button" class="btn btn-danger" data-verdict="rejected">Не принято</button>
                     </div>
+                    <?php $rateKey = $r['user_id'] . ':' . $r['report_date']; ?>
+                    <?php if (empty($rateAskedFor[$rateKey])): $rateAskedFor[$rateKey] = true; ?>
                     <div class="review-step-rate" hidden>
                         <label>Доля ставки за день
                             <select class="rate-select">
@@ -191,6 +202,7 @@ require __DIR__ . '/includes/header.php';
                         <button type="button" class="btn btn-primary" data-rate-confirm>Подтвердить</button>
                         <button type="button" class="btn" data-rate-cancel>Назад</button>
                     </div>
+                    <?php endif; ?>
                 </form>
             <?php else: ?>
                 <form method="post" action="daily_report_review.php" class="inline-form-row">

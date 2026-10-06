@@ -59,6 +59,9 @@ if ((int) $report['user_id'] === (int) $user['id']) {
 
 // Доля ставки выбирается в той же форме, что и вердикт «Принято»/«Частично»
 // (решение владельца 05.10.2026) — пишем вместе с проверкой, если поле прислано.
+$oldReviewStatus = $report['review_status'] ?? 'pending';
+$oldRateFraction = $report['rate_fraction'] ?? null;
+
 if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateFraction, rate_fraction_options())) {
     try {
         $upd = db()->prepare(
@@ -67,12 +70,20 @@ if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateF
               WHERE id = ?'
         );
         $upd->execute([$verdict, $comment ?: null, $user['id'], $rateFraction, $reportId]);
+        log_daily_report_change(
+            (int) $report['user_id'], $report['report_date'], (int) $user['id'],
+            $oldRateFraction, $rateFraction, $oldReviewStatus, $verdict, $comment
+        );
     } catch (PDOException $ex) {
         // rate_fraction появляется миграцией archive/db-2026-10-05/ — без неё пишем без доли.
         $upd = db()->prepare(
             'UPDATE daily_reports SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?'
         );
         $upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
+        log_daily_report_change(
+            (int) $report['user_id'], $report['report_date'], (int) $user['id'],
+            null, null, $oldReviewStatus, $verdict, $comment
+        );
     }
 } else {
     $upd = db()->prepare(
@@ -81,6 +92,10 @@ if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateF
           WHERE id = ?'
     );
     $upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
+    log_daily_report_change(
+        (int) $report['user_id'], $report['report_date'], (int) $user['id'],
+        null, null, $oldReviewStatus, $verdict, $comment
+    );
 }
 
 $notified = false;

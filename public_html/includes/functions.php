@@ -519,6 +519,59 @@ function daily_report_review_class(string $status): string
     };
 }
 
+/**
+ * Записать изменение отчёта за день в историю — кто поменял долю ставки
+ * и/или вердикт проверки, с чего на что. Любой из четырёх old/new-парам.
+ * можно не передавать (null), если эта часть в этом изменении не трогалась.
+ *
+ * Нужна таблица daily_report_log — миграция
+ * archive/db-2026-10-06/migration_daily_report_log.sql. Пока её нет на
+ * хостинге, тихо ничего не пишет (тот же приём, что у rate_fraction) —
+ * история просто не ведётся, но сама правка отчёта не падает из-за этого.
+ */
+function log_daily_report_change(
+    int $userId,
+    string $reportDate,
+    int $changedBy,
+    ?string $oldRate,
+    ?string $newRate,
+    ?string $oldReviewStatus,
+    ?string $newReviewStatus,
+    string $comment = ''
+): void {
+    try {
+        $stmt = db()->prepare(
+            'INSERT INTO daily_report_log
+                (user_id, report_date, changed_by, old_rate_fraction, new_rate_fraction,
+                 old_review_status, new_review_status, comment)
+             VALUES (?,?,?,?,?,?,?,?)'
+        );
+        $stmt->execute([
+            $userId, $reportDate, $changedBy, $oldRate, $newRate,
+            $oldReviewStatus, $newReviewStatus, $comment ?: null,
+        ]);
+    } catch (PDOException $ex) {
+        // daily_report_log появляется миграцией — до неё историю не ведём.
+    }
+}
+
+/** История изменений отчёта за день, новые сверху. [] если таблицы ещё нет. */
+function daily_report_log(int $userId, string $reportDate): array
+{
+    try {
+        $stmt = db()->prepare(
+            'SELECT l.*, u.full_name AS changed_by_name
+               FROM daily_report_log l JOIN users u ON u.id = l.changed_by
+              WHERE l.user_id = ? AND l.report_date = ?
+              ORDER BY l.created_at DESC'
+        );
+        $stmt->execute([$userId, $reportDate]);
+        return $stmt->fetchAll();
+    } catch (PDOException $ex) {
+        return [];
+    }
+}
+
 /** Человекочитаемое название роли */
 function role_label(string $role): string
 {

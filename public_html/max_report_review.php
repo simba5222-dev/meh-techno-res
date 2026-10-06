@@ -62,8 +62,20 @@ $upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
 // (решение владельца 05.10.2026) — пишем в daily_reports того же человека/дня.
 if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateFraction, rate_fraction_options())) {
     try {
+        $beforeStmt = db()->prepare('SELECT rate_fraction FROM daily_reports WHERE user_id = ? AND report_date = ?');
+        $beforeStmt->execute([$report['user_id'], $report['report_date']]);
+        $oldRate = $beforeStmt->fetchColumn();
+        $oldRate = $oldRate !== false ? ($oldRate ?: 'full') : null;
+
         $rateUpd = db()->prepare('UPDATE daily_reports SET rate_fraction = ? WHERE user_id = ? AND report_date = ?');
         $rateUpd->execute([$rateFraction, $report['user_id'], $report['report_date']]);
+
+        if ($oldRate !== null && $oldRate !== $rateFraction) {
+            log_daily_report_change(
+                (int) $report['user_id'], $report['report_date'], (int) $user['id'],
+                $oldRate, $rateFraction, null, null, 'при проверке сообщения из MAX: ' . $comment
+            );
+        }
     } catch (PDOException $ex) {
         // rate_fraction появляется миграцией archive/db-2026-10-05/ — без нее просто не пишем долю.
     }
