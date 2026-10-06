@@ -63,9 +63,54 @@ if (!$showClosed) {
 
 $sql .= ' ORDER BY FIELD(t.priority,\'urgent\',\'high\',\'normal\',\'low\'), t.due_date IS NULL, t.due_date ASC, t.created_at DESC';
 
-$stmt = db()->prepare($sql);
-$stmt->execute($params);
-$allTasks = $stmt->fetchAll();
+// task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql —
+// до её применения страница не должна падать, просто без мультивыбора техники (как раньше).
+try {
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    $allTasks = $stmt->fetchAll();
+} catch (PDOException $ex) {
+    $legacySql = "SELECT t.*, e.inventory_number AS equipment_names,
+            u1.full_name AS assignee_name, u2.full_name AS creator_name,
+            o.name AS object_name,
+            (SELECT COUNT(*) FROM task_photos p WHERE p.task_id = t.id) AS photo_count,
+            (SELECT GROUP_CONCAT(uu.full_name ORDER BY uu.full_name SEPARATOR ', ')
+               FROM task_assignees ta JOIN users uu ON uu.id = ta.user_id
+              WHERE ta.task_id = t.id) AS fitters
+            FROM tasks t
+            LEFT JOIN equipment e ON e.id = t.equipment_id
+            LEFT JOIN users u1 ON u1.id = t.assignee_id
+            LEFT JOIN users u2 ON u2.id = t.created_by
+            LEFT JOIN objects o ON o.id = t.object_id
+            WHERE 1=1";
+    $legacyParams = [];
+    if ($unassignedOnly) {
+        $legacySql .= ' AND t.assignee_id IS NULL';
+    } elseif ($assigneeFilter !== '') {
+        $legacySql .= ' AND t.assignee_id = ?';
+        $legacyParams[] = (int) $assigneeFilter;
+    }
+    if ($overdueOnly) {
+        $legacySql .= ' AND t.due_date IS NOT NULL AND t.due_date < CURDATE()';
+    }
+    if ($objectFilter) {
+        $legacySql .= ' AND t.object_id = ?';
+        $legacyParams[] = $objectFilter;
+    }
+    if ($equipmentFilter !== '') {
+        $legacySql .= ' AND (e.name LIKE ? OR e.inventory_number LIKE ?)';
+        $like = '%' . $equipmentFilter . '%';
+        $legacyParams[] = $like;
+        $legacyParams[] = $like;
+    }
+    if (!$showClosed) {
+        $legacySql .= ' AND ' . sql_not_final('t');
+    }
+    $legacySql .= ' ORDER BY FIELD(t.priority,\'urgent\',\'high\',\'normal\',\'low\'), t.due_date IS NULL, t.due_date ASC, t.created_at DESC';
+    $stmt = db()->prepare($legacySql);
+    $stmt->execute($legacyParams);
+    $allTasks = $stmt->fetchAll();
+}
 
 // Колонки строятся из справочника статусов
 $statuses = task_statuses_all();

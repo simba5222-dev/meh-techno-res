@@ -9,34 +9,58 @@ $overdueCount = (int) $pdo->query("SELECT COUNT(*) FROM tasks WHERE due_date IS 
 $newUnassigned = (int) $pdo->query("SELECT COUNT(*) FROM tasks WHERE status = " . $pdo->quote(task_status_initial()) . " AND assignee_id IS NULL")->fetchColumn();
 
 // Просроченные задачи (все)
-$overdueStmt = $pdo->query(
-    "SELECT t.*, u.full_name AS assignee_name,
-            (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
-               FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
-              WHERE te.task_id = t.id) AS equipment_names
-     FROM tasks t
-     LEFT JOIN users u ON u.id = t.assignee_id
-     WHERE t.due_date IS NOT NULL AND t.due_date < CURDATE() AND " . sql_not_final('t') . "
-     ORDER BY t.due_date ASC"
-);
-$overdueTasks = $overdueStmt->fetchAll();
+// task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql —
+// до её применения на хостинге страница не должна падать, просто без списка техники в карточке.
+try {
+    $overdueStmt = $pdo->query(
+        "SELECT t.*, u.full_name AS assignee_name,
+                (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+                   FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+                  WHERE te.task_id = t.id) AS equipment_names
+         FROM tasks t
+         LEFT JOIN users u ON u.id = t.assignee_id
+         WHERE t.due_date IS NOT NULL AND t.due_date < CURDATE() AND " . sql_not_final('t') . "
+         ORDER BY t.due_date ASC"
+    );
+    $overdueTasks = $overdueStmt->fetchAll();
+} catch (PDOException $ex) {
+    $overdueStmt = $pdo->query(
+        "SELECT t.*, u.full_name AS assignee_name
+         FROM tasks t
+         LEFT JOIN users u ON u.id = t.assignee_id
+         WHERE t.due_date IS NOT NULL AND t.due_date < CURDATE() AND " . sql_not_final('t') . "
+         ORDER BY t.due_date ASC"
+    );
+    $overdueTasks = $overdueStmt->fetchAll();
+}
 
 // Техника на ремонте
 $repairStmt = $pdo->query("SELECT * FROM equipment WHERE is_active=1 AND status='repair' ORDER BY name");
 $repairList = $repairStmt->fetchAll();
 
 // Новые задачи, ожидающие реакции механика (новые или возвращённые)
-$pendingStmt = $pdo->query(
-    "SELECT t.*, u.full_name AS assignee_name,
-            (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
-               FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
-              WHERE te.task_id = t.id) AS equipment_names
-     FROM tasks t
-     LEFT JOIN users u ON u.id = t.assignee_id
-     WHERE t.assignee_id IS NULL AND " . sql_not_final('t') . "
-     ORDER BY t.created_at DESC"
-);
-$pendingTasks = $pendingStmt->fetchAll();
+try {
+    $pendingStmt = $pdo->query(
+        "SELECT t.*, u.full_name AS assignee_name,
+                (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+                   FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+                  WHERE te.task_id = t.id) AS equipment_names
+         FROM tasks t
+         LEFT JOIN users u ON u.id = t.assignee_id
+         WHERE t.assignee_id IS NULL AND " . sql_not_final('t') . "
+         ORDER BY t.created_at DESC"
+    );
+    $pendingTasks = $pendingStmt->fetchAll();
+} catch (PDOException $ex) {
+    $pendingStmt = $pdo->query(
+        "SELECT t.*, u.full_name AS assignee_name
+         FROM tasks t
+         LEFT JOIN users u ON u.id = t.assignee_id
+         WHERE t.assignee_id IS NULL AND " . sql_not_final('t') . "
+         ORDER BY t.created_at DESC"
+    );
+    $pendingTasks = $pendingStmt->fetchAll();
+}
 
 require __DIR__ . '/includes/header.php';
 ?>

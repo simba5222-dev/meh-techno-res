@@ -105,19 +105,34 @@ function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $d
 // ---- Отчёт по задачам ----
 function build_task_report(PDO $pdo, string $fromDT, string $toDT): array
 {
-    $stmt = $pdo->prepare(
-        "SELECT t.id, t.title, u1.full_name AS assignee_name,
-                t.priority, t.status, t.due_date, t.created_at, t.closed_at,
-                (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
-                   FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
-                  WHERE te.task_id = t.id) AS equipment_names
-         FROM tasks t
-         LEFT JOIN users u1 ON u1.id = t.assignee_id
-         WHERE t.created_at BETWEEN ? AND ?
-         ORDER BY t.created_at DESC"
-    );
-    $stmt->execute([$fromDT, $toDT]);
-    $tasks = $stmt->fetchAll();
+    // task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql.
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT t.id, t.title, u1.full_name AS assignee_name,
+                    t.priority, t.status, t.due_date, t.created_at, t.closed_at,
+                    (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+                       FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+                      WHERE te.task_id = t.id) AS equipment_names
+             FROM tasks t
+             LEFT JOIN users u1 ON u1.id = t.assignee_id
+             WHERE t.created_at BETWEEN ? AND ?
+             ORDER BY t.created_at DESC"
+        );
+        $stmt->execute([$fromDT, $toDT]);
+        $tasks = $stmt->fetchAll();
+    } catch (PDOException $ex) {
+        $stmt = $pdo->prepare(
+            "SELECT t.id, t.title, u1.full_name AS assignee_name, e.inventory_number AS equipment_names,
+                    t.priority, t.status, t.due_date, t.created_at, t.closed_at
+             FROM tasks t
+             LEFT JOIN users u1 ON u1.id = t.assignee_id
+             LEFT JOIN equipment e ON e.id = t.equipment_id
+             WHERE t.created_at BETWEEN ? AND ?
+             ORDER BY t.created_at DESC"
+        );
+        $stmt->execute([$fromDT, $toDT]);
+        $tasks = $stmt->fetchAll();
+    }
 
     $rows = [];
     foreach ($tasks as $t) {
@@ -141,19 +156,36 @@ function build_equipment_report(PDO $pdo, string $fromDT, string $toDT): array
 {
     $equipment = $pdo->query("SELECT * FROM equipment WHERE is_active = 1 ORDER BY name")->fetchAll();
 
-    $taskStmt = $pdo->prepare(
-        "SELECT te.equipment_id,
-                COUNT(*) AS total_tasks,
-                SUM(" . sql_is_final('t') . ") AS completed_tasks,
-                SUM(" . sql_not_final('t') . " AND t.due_date IS NOT NULL AND t.due_date < CURDATE()) AS overdue_tasks
-         FROM tasks t JOIN task_equipment te ON te.task_id = t.id
-         WHERE t.created_at BETWEEN ? AND ?
-         GROUP BY te.equipment_id"
-    );
-    $taskStmt->execute([$fromDT, $toDT]);
+    // task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql.
+    try {
+        $taskStmt = $pdo->prepare(
+            "SELECT te.equipment_id,
+                    COUNT(*) AS total_tasks,
+                    SUM(" . sql_is_final('t') . ") AS completed_tasks,
+                    SUM(" . sql_not_final('t') . " AND t.due_date IS NOT NULL AND t.due_date < CURDATE()) AS overdue_tasks
+             FROM tasks t JOIN task_equipment te ON te.task_id = t.id
+             WHERE t.created_at BETWEEN ? AND ?
+             GROUP BY te.equipment_id"
+        );
+        $taskStmt->execute([$fromDT, $toDT]);
+        $taskRows = $taskStmt->fetchAll();
+        $statKey = 'equipment_id';
+    } catch (PDOException $ex) {
+        $taskStmt = $pdo->prepare(
+            "SELECT equipment_id,
+                    COUNT(*) AS total_tasks,
+                    SUM(" . sql_is_final() . ") AS completed_tasks,
+                    SUM(" . sql_not_final() . " AND due_date IS NOT NULL AND due_date < CURDATE()) AS overdue_tasks
+             FROM tasks WHERE created_at BETWEEN ? AND ?
+             GROUP BY equipment_id"
+        );
+        $taskStmt->execute([$fromDT, $toDT]);
+        $taskRows = $taskStmt->fetchAll();
+        $statKey = 'equipment_id';
+    }
     $stats = [];
-    foreach ($taskStmt->fetchAll() as $row) {
-        $stats[(int) $row['equipment_id']] = $row;
+    foreach ($taskRows as $row) {
+        $stats[(int) $row[$statKey]] = $row;
     }
 
     $rows = [];

@@ -12,16 +12,31 @@ if (!$eq) {
     redirect('equipment.php');
 }
 
-$tasksStmt = db()->prepare(
-    'SELECT t.*, u1.full_name AS assignee_name, u2.full_name AS creator_name
-     FROM tasks t
-     LEFT JOIN users u1 ON u1.id = t.assignee_id
-     LEFT JOIN users u2 ON u2.id = t.created_by
-     WHERE t.id IN (SELECT task_id FROM task_equipment WHERE equipment_id = ?)
-     ORDER BY t.created_at DESC'
-);
-$tasksStmt->execute([$id]);
-$tasks = $tasksStmt->fetchAll();
+// task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql —
+// до её применения берём связь по старой колонке tasks.equipment_id.
+try {
+    $tasksStmt = db()->prepare(
+        'SELECT t.*, u1.full_name AS assignee_name, u2.full_name AS creator_name
+         FROM tasks t
+         LEFT JOIN users u1 ON u1.id = t.assignee_id
+         LEFT JOIN users u2 ON u2.id = t.created_by
+         WHERE t.id IN (SELECT task_id FROM task_equipment WHERE equipment_id = ?)
+         ORDER BY t.created_at DESC'
+    );
+    $tasksStmt->execute([$id]);
+    $tasks = $tasksStmt->fetchAll();
+} catch (PDOException $ex) {
+    $tasksStmt = db()->prepare(
+        'SELECT t.*, u1.full_name AS assignee_name, u2.full_name AS creator_name
+         FROM tasks t
+         LEFT JOIN users u1 ON u1.id = t.assignee_id
+         LEFT JOIN users u2 ON u2.id = t.created_by
+         WHERE t.equipment_id = ?
+         ORDER BY t.created_at DESC'
+    );
+    $tasksStmt->execute([$id]);
+    $tasks = $tasksStmt->fetchAll();
+}
 
 require __DIR__ . '/includes/header.php';
 ?>

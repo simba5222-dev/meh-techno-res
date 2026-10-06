@@ -1030,29 +1030,39 @@ function task_events_for_user_on(int $userId, string $date): array
 /** Техника, привязанная к задаче (задача может быть без техники вовсе) */
 function task_equipment(int $taskId): array
 {
-    $stmt = db()->prepare(
-        'SELECT e.id, e.inventory_number, e.name FROM task_equipment te
-         JOIN equipment e ON e.id = te.equipment_id
-         WHERE te.task_id = ? ORDER BY e.name'
-    );
-    $stmt->execute([$taskId]);
-    return $stmt->fetchAll();
+    try {
+        $stmt = db()->prepare(
+            'SELECT e.id, e.inventory_number, e.name FROM task_equipment te
+             JOIN equipment e ON e.id = te.equipment_id
+             WHERE te.task_id = ? ORDER BY e.name'
+        );
+        $stmt->execute([$taskId]);
+        return $stmt->fetchAll();
+    } catch (PDOException $ex) {
+        // task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql.
+        return [];
+    }
 }
 
 /** Переписать список техники на задаче (полная замена, как set_task_assignees) */
 function set_task_equipment(int $taskId, array $equipmentIds): void
 {
-    $pdo = db();
-    $del = $pdo->prepare('DELETE FROM task_equipment WHERE task_id = ?');
-    $del->execute([$taskId]);
+    try {
+        $pdo = db();
+        $del = $pdo->prepare('DELETE FROM task_equipment WHERE task_id = ?');
+        $del->execute([$taskId]);
 
-    $equipmentIds = array_values(array_unique(array_filter(array_map('intval', $equipmentIds))));
-    if (!$equipmentIds) {
-        return;
-    }
+        $equipmentIds = array_values(array_unique(array_filter(array_map('intval', $equipmentIds))));
+        if (!$equipmentIds) {
+            return;
+        }
 
-    $ins = $pdo->prepare('INSERT IGNORE INTO task_equipment (task_id, equipment_id) VALUES (?,?)');
-    foreach ($equipmentIds as $equipmentId) {
-        $ins->execute([$taskId, $equipmentId]);
+        $ins = $pdo->prepare('INSERT IGNORE INTO task_equipment (task_id, equipment_id) VALUES (?,?)');
+        foreach ($equipmentIds as $equipmentId) {
+            $ins->execute([$taskId, $equipmentId]);
+        }
+    } catch (PDOException $ex) {
+        // task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql —
+        // без неё выбор техники в задаче просто не сохраняется, страница не должна падать.
     }
 }

@@ -38,13 +38,18 @@ $equipmentList = $stmt->fetchAll();
 
 // Количество активных (незакрытых) задач по каждой единице техники — для быстрого взгляда
 $activeCounts = [];
-$countStmt = db()->query(
-    "SELECT te.equipment_id, COUNT(*) AS cnt FROM tasks t
-     JOIN task_equipment te ON te.task_id = t.id
-     WHERE " . sql_not_final('t') . " GROUP BY te.equipment_id"
-);
-foreach ($countStmt->fetchAll() as $row) {
-    $activeCounts[(int) $row['equipment_id']] = (int) $row['cnt'];
+try {
+    $countStmt = db()->query(
+        "SELECT te.equipment_id, COUNT(*) AS cnt FROM tasks t
+         JOIN task_equipment te ON te.task_id = t.id
+         WHERE " . sql_not_final('t') . " GROUP BY te.equipment_id"
+    );
+    foreach ($countStmt->fetchAll() as $row) {
+        $activeCounts[(int) $row['equipment_id']] = (int) $row['cnt'];
+    }
+} catch (PDOException $ex) {
+    // task_equipment появляется миграцией archive/db-2026-10-07/migration_task_equipment.sql.
+    // Без неё просто не показываем счётчик — список техники не должен пропадать из-за этого.
 }
 
 require __DIR__ . '/includes/header.php';
