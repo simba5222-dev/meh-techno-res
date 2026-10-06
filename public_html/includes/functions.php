@@ -700,6 +700,42 @@ function user_object_ids(int $userId): array
 }
 
 /** Названия объектов пользователя одной строкой (для таблиц) */
+/**
+ * Подсказка о возможном дубле для карточки, созданной автоматически через
+ * MAX (users.auto_created=1): ищет активных сотрудников без привязки MAX,
+ * чьё ФИО пересекается хотя бы одним словом от 3 символов. Это подсказка
+ * для ручной проверки, не автоматическое слияние.
+ */
+function similar_unlinked_names(string $fullName, int $excludeUserId): array
+{
+    $words = array_filter(
+        preg_split('/\s+/', mb_strtolower(trim($fullName))),
+        fn ($w) => mb_strlen($w) >= 3
+    );
+    if (!$words) {
+        return [];
+    }
+
+    $stmt = db()->prepare(
+        "SELECT u.id, u.full_name FROM users u
+         LEFT JOIN user_max_accounts uma ON uma.user_id = u.id
+         WHERE u.id != ? AND u.is_active = 1 AND u.role IN ('mechanic','fitter') AND uma.id IS NULL"
+    );
+    $stmt->execute([$excludeUserId]);
+
+    $matches = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $otherWords = array_filter(
+            preg_split('/\s+/', mb_strtolower(trim($row['full_name']))),
+            fn ($w) => mb_strlen($w) >= 3
+        );
+        if (array_intersect($words, $otherWords)) {
+            $matches[] = $row['full_name'];
+        }
+    }
+    return $matches;
+}
+
 function user_objects_label(int $userId): string
 {
     $stmt = db()->prepare(

@@ -72,6 +72,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     }
 }
 
+// Отметить карточку, созданную через кнопку «Регистрация» в MAX, как проверенную
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'mark_reviewed') {
+    csrf_verify();
+    $targetId = (int) ($_POST['user_id'] ?? 0);
+    if ($targetId) {
+        db()->prepare('UPDATE users SET auto_created = 0 WHERE id = ?')->execute([$targetId]);
+        flash('success', 'Отмечено как проверенное.');
+    }
+    redirect('users.php?tab=fitters');
+}
+
 // Быстрые действия: деактивировать/активировать
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'toggle_active') {
     csrf_verify();
@@ -127,7 +138,16 @@ require __DIR__ . '/includes/header.php';
     <?php endif; ?>
     <?php foreach ($users as $u): ?>
         <tr data-href="user_edit.php?id=<?= (int) $u['id'] ?>">
-            <td><?= e($u['full_name']) ?></td>
+            <td>
+                <?= e($u['full_name']) ?>
+                <?php if (!empty($u['auto_created'])): ?>
+                    <span class="badge badge-progress" title="Создана автоматически кнопкой «Регистрация» в MAX, главный механик ещё не проверил">через MAX, не проверено</span>
+                    <?php $similar = similar_unlinked_names($u['full_name'], (int) $u['id']); ?>
+                    <?php if ($similar): ?>
+                        <div class="hint">похоже на: <?= e(implode(', ', $similar)) ?> — проверьте, не дубль ли это</div>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </td>
             <?php if ($tab === 'staff'): ?><td><?= e($u['username'] ?? '—') ?></td><?php endif; ?>
             <td><?= e(role_label($u['role'])) ?></td>
             <td><?= in_array($u['role'], ['mechanic','fitter'], true) ? e(user_objects_label((int) $u['id'])) : '—' ?></td>
@@ -135,6 +155,14 @@ require __DIR__ . '/includes/header.php';
             <td><span class="badge <?= $u['is_active'] ? 'badge-verified' : 'badge-rejected' ?>"><?= $u['is_active'] ? 'Активен' : 'Отключён' ?></span></td>
             <td class="actions-cell">
                 <a href="user_edit.php?id=<?= (int) $u['id'] ?>">Изменить</a>
+                <?php if (!empty($u['auto_created'])): ?>
+                    · <form method="post" class="inline-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="mark_reviewed">
+                        <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                        <button type="submit" class="btn-link">Проверено</button>
+                    </form>
+                <?php endif; ?>
                 <?php if ((int) $u['id'] !== (int) $user['id']): ?>
                     · <form method="post" class="inline-form" onsubmit="return confirm('Изменить статус учётной записи?');">
                         <?= csrf_field() ?>

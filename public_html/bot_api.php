@@ -30,6 +30,40 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $action = $_POST['action'] ?? '';
 $dryRun = ($_GET['dry_run'] ?? '') === '1';
 
+if ($action === 'register') {
+    $maxUserId = trim((string) ($_POST['max_user_id'] ?? ''));
+    $displayName = trim((string) ($_POST['display_name'] ?? ''));
+    if ($maxUserId === '') {
+        json_fail('missing_fields', 400);
+    }
+
+    $row = db()->prepare(
+        'SELECT u.* FROM users u JOIN user_max_accounts uma ON uma.user_id = u.id WHERE uma.max_user_id = ?'
+    );
+    $row->execute([$maxUserId]);
+    $existing = $row->fetch();
+    if ($existing) {
+        echo json_encode(['ok' => true, 'already_registered' => true, 'full_name' => $existing['full_name']], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $fullName = $displayName !== '' ? $displayName : ('Слесарь MAX ' . $maxUserId);
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare("INSERT INTO users (full_name, role, can_login, auto_created) VALUES (?, 'fitter', 0, 1)");
+        $stmt->execute([$fullName]);
+        $newId = (int) $pdo->lastInsertId();
+        add_user_max_account($newId, $maxUserId, null, 'через кнопку «Регистрация» в MAX');
+        $pdo->commit();
+        echo json_encode(['ok' => true, 'full_name' => $fullName], JSON_UNESCAPED_UNICODE);
+    } catch (PDOException $ex) {
+        $pdo->rollBack();
+        json_fail('save_failed', 500);
+    }
+    exit;
+}
+
 if ($action === 'link_account') {
     $code = trim((string) ($_POST['code'] ?? ''));
     $maxUserId = trim((string) ($_POST['max_user_id'] ?? ''));
