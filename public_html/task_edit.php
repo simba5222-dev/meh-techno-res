@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $task['due_date'] = $dueDate;
 }
 
-$equipmentList = db()->query('SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 ORDER BY name')->fetchAll();
+$equipmentList = db()->query('SELECT id, name, type, reg_number FROM equipment WHERE is_active = 1 ORDER BY name')->fetchAll();
 
 require __DIR__ . '/includes/header.php';
 ?>
@@ -70,9 +70,10 @@ require __DIR__ . '/includes/header.php';
     <input type="text" id="equipmentFilter" placeholder="Фильтр по названию или инв. номеру">
     <div class="people-checklist" id="equipmentChecklist">
         <?php foreach ($equipmentList as $eq): ?>
-            <label class="checkbox-label" data-filter-text="<?= e(mb_strtolower($eq['inventory_number'] . ' ' . $eq['name'])) ?>">
+            <?php $eqLabel = $eq['name'] . ($eq['type'] ? ', ' . $eq['type'] : '') . ($eq['reg_number'] ? ', ' . $eq['reg_number'] : ''); ?>
+            <label class="checkbox-label" data-filter-text="<?= e(mb_strtolower($eqLabel)) ?>">
                 <input type="checkbox" name="equipment_ids[]" value="<?= (int) $eq['id'] ?>" <?= in_array((int) $eq['id'], $equipmentIds, true) ? 'checked' : '' ?>>
-                <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?>
+                <?= e($eqLabel) ?>
             </label>
         <?php endforeach; ?>
     </div>

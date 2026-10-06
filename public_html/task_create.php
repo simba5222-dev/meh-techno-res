@@ -10,17 +10,17 @@ $isFullAccess = has_full_access();
 $myObjectIds = $isFullAccess ? null : user_object_ids((int) $user['id']);
 
 if ($isFullAccess) {
-    $equipmentList = db()->query("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 ORDER BY name")->fetchAll();
+    $equipmentList = db()->query("SELECT id, name, type, reg_number FROM equipment WHERE is_active = 1 ORDER BY name")->fetchAll();
     $objectsList = objects_list(true);
 } else {
     // Линейный механик видит только технику своих объектов и без объекта.
     if ($myObjectIds) {
         $in = implode(',', array_fill(0, count($myObjectIds), '?'));
-        $stmt = db()->prepare("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 AND (object_id IS NULL OR object_id IN ($in)) ORDER BY name");
+        $stmt = db()->prepare("SELECT id, name, type, reg_number FROM equipment WHERE is_active = 1 AND (object_id IS NULL OR object_id IN ($in)) ORDER BY name");
         $stmt->execute($myObjectIds);
         $equipmentList = $stmt->fetchAll();
     } else {
-        $equipmentList = db()->query("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 AND object_id IS NULL ORDER BY name")->fetchAll();
+        $equipmentList = db()->query("SELECT id, name, type, reg_number FROM equipment WHERE is_active = 1 AND object_id IS NULL ORDER BY name")->fetchAll();
     }
     $objectsList = array_filter(objects_list(true), fn ($o) => in_array((int) $o['id'], $myObjectIds, true));
 }
@@ -123,9 +123,10 @@ require __DIR__ . '/includes/header.php';
     <input type="text" id="equipmentFilter" placeholder="Фильтр по названию или инв. номеру">
     <div class="people-checklist" id="equipmentChecklist">
         <?php foreach ($equipmentList as $eq): ?>
-            <label class="checkbox-label" data-filter-text="<?= e(mb_strtolower($eq['inventory_number'] . ' ' . $eq['name'])) ?>">
+            <?php $eqLabel = $eq['name'] . ($eq['type'] ? ', ' . $eq['type'] : '') . ($eq['reg_number'] ? ', ' . $eq['reg_number'] : ''); ?>
+            <label class="checkbox-label" data-filter-text="<?= e(mb_strtolower($eqLabel)) ?>">
                 <input type="checkbox" name="equipment_ids[]" value="<?= (int) $eq['id'] ?>" <?= in_array((int) $eq['id'], $form['equipment_ids'], true) ? 'checked' : '' ?>>
-                <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?>
+                <?= e($eqLabel) ?>
             </label>
         <?php endforeach; ?>
         <?php if (!$equipmentList): ?>
