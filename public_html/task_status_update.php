@@ -35,11 +35,7 @@ if (!$taskId || $newStatus === '') {
     json_fail('Не переданы данные задачи.');
 }
 
-$stmt = db()->prepare(
-    'SELECT t.*, e.inventory_number, e.name AS equipment_name
-       FROM tasks t JOIN equipment e ON e.id = t.equipment_id
-      WHERE t.id = ?'
-);
+$stmt = db()->prepare('SELECT t.* FROM tasks t WHERE t.id = ?');
 $stmt->execute([$taskId]);
 $task = $stmt->fetch();
 
@@ -47,8 +43,8 @@ if (!$task) {
     json_fail('Задача не найдена.', 404);
 }
 
-// Механик двигает только свои задачи, главный механик — любые
-if ($user['role'] !== 'admin' && (int) $task['assignee_id'] !== (int) $user['id']) {
+// Механик двигает только свои задачи, главный механик/отдел эксплуатации — любые
+if (!has_full_access() && (int) $task['assignee_id'] !== (int) $user['id']) {
     json_fail('Эта задача назначена не вам.', 403);
 }
 

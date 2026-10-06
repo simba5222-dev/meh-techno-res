@@ -9,7 +9,7 @@ require __DIR__ . '/includes/bootstrap.php';
 require __DIR__ . '/includes/max_client.php';
 
 $user = require_login();
-if (!in_array($user['role'], ['admin', 'mechanic'], true)) {
+if (!in_array($user['role'], ['admin', 'operations', 'mechanic'], true)) {
     http_response_code(403);
     die('Доступ запрещён.');
 }

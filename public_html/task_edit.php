@@ -1,6 +1,10 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
-$user = require_admin();
+$user = require_login();
+if (!has_full_access() && !is_mechanic()) {
+    http_response_code(403);
+    die('Доступ запрещён.');
+}
 
 $id = (int) ($_GET['id'] ?? 0);
 $stmt = db()->prepare('SELECT * FROM tasks WHERE id = ?');
@@ -12,7 +16,13 @@ if (!$task) {
     redirect('tasks.php');
 }
 
+if (!has_full_access() && (int) $task['assignee_id'] !== (int) $user['id']) {
+    http_response_code(403);
+    die('Доступ запрещён: эта задача назначена не вам.');
+}
+
 $errors = [];
+$equipmentIds = array_column(task_equipment($id), 'id');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
@@ -21,16 +31,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $description = trim($_POST['description'] ?? '');
     $priority = $_POST['priority'] ?? 'normal';
     $dueDate = $_POST['due_date'] ?? '';
-    $equipmentId = (int) ($_POST['equipment_id'] ?? 0);
+    $equipmentIds = array_map('intval', (array) ($_POST['equipment_ids'] ?? []));
 
     if ($title === '') $errors[] = 'Укажите заголовок задачи.';
-    if (!$equipmentId) $errors[] = 'Выберите технику.';
     if (!in_array($priority, ['low', 'normal', 'high', 'urgent'], true)) $errors[] = 'Некорректный приоритет.';
     if ($dueDate !== '' && !strtotime($dueDate)) $errors[] = 'Некорректная дата.';
 
     if (!$errors) {
-        $stmt = db()->prepare('UPDATE tasks SET title=?, description=?, priority=?, due_date=?, equipment_id=? WHERE id=?');
-        $stmt->execute([$title, $description ?: null, $priority, $dueDate ?: null, $equipmentId, $id]);
+        $stmt = db()->prepare('UPDATE tasks SET title=?, description=?, priority=?, due_date=? WHERE id=?');
+        $stmt->execute([$title, $description ?: null, $priority, $dueDate ?: null, $id]);
+        set_task_equipment($id, $equipmentIds);
         flash('success', 'Задача обновлена.');
         redirect('task_view.php?id=' . $id);
     }
@@ -39,7 +49,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $task['description'] = $description;
     $task['priority'] = $priority;
     $task['due_date'] = $dueDate;
-    $task['equipment_id'] = $equipmentId;
 }
 
 $equipmentList = db()->query('SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 ORDER BY name')->fetchAll();
@@ -57,15 +66,16 @@ require __DIR__ . '/includes/header.php';
 
 <form method="post" class="form-card">
     <?= csrf_field() ?>
-    <label>Техника *
-        <select name="equipment_id" required>
-            <?php foreach ($equipmentList as $eq): ?>
-                <option value="<?= (int) $eq['id'] ?>" <?= (int) $task['equipment_id'] === (int) $eq['id'] ? 'selected' : '' ?>>
-                    <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?>
-                </option>
-            <?php endforeach; ?>
-        </select>
-    </label>
+    <label>Техника <span class="hint">(необязательно)</span></label>
+    <input type="text" id="equipmentFilter" placeholder="Фильтр по названию или инв. номеру">
+    <div class="people-checklist" id="equipmentChecklist">
+        <?php foreach ($equipmentList as $eq): ?>
+            <label class="checkbox-label" data-filter-text="<?= e(mb_strtolower($eq['inventory_number'] . ' ' . $eq['name'])) ?>">
+                <input type="checkbox" name="equipment_ids[]" value="<?= (int) $eq['id'] ?>" <?= in_array((int) $eq['id'], $equipmentIds, true) ? 'checked' : '' ?>>
+                <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?>
+            </label>
+        <?php endforeach; ?>
+    </div>
     <label>Заголовок *
         <input type="text" name="title" required maxlength="255" value="<?= e($task['title']) ?>">
     </label>
@@ -87,5 +97,21 @@ require __DIR__ . '/includes/header.php';
     </div>
     <button type="submit" class="btn btn-primary">Сохранить</button>
 </form>
+
+<script>
+(function () {
+    var filterInput = document.getElementById('equipmentFilter');
+    var list = document.getElementById('equipmentChecklist');
+    if (!filterInput || !list) { return; }
+
+    filterInput.addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        list.querySelectorAll('.checkbox-label').forEach(function (label) {
+            var text = label.getAttribute('data-filter-text') || '';
+            label.hidden = q !== '' && text.indexOf(q) === -1;
+        });
+    });
+})();
+</script>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>

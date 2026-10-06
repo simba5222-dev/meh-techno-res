@@ -6,16 +6,15 @@ if ($user['role'] === 'manager') {
     redirect('equipment.php');
 }
 
-$isAdmin = $user['role'] === 'admin';
+$isAdmin = has_full_access();
 
 $id = (int) ($_GET['id'] ?? 0);
 
 $stmt = db()->prepare(
-    'SELECT t.*, e.inventory_number, e.name AS equipment_name, e.id AS eq_id,
+    'SELECT t.*,
             u1.full_name AS assignee_name, u2.full_name AS creator_name,
             o.name AS object_name
      FROM tasks t
-     JOIN equipment e ON e.id = t.equipment_id
      LEFT JOIN users u1 ON u1.id = t.assignee_id
      LEFT JOIN users u2 ON u2.id = t.created_by
      LEFT JOIN objects o ON o.id = t.object_id
@@ -145,6 +144,7 @@ $photos = $photosStmt->fetchAll();
 $allowedNow = statuses_allowed_for_role($user['role']);
 unset($allowedNow[$task['status']]);
 
+$taskEquipment = task_equipment($id);
 $assignedFitters = task_assignees($id);
 $assignedFitterIds = array_map(static fn ($f) => (int) $f['id'], $assignedFitters);
 
@@ -159,7 +159,7 @@ require __DIR__ . '/includes/header.php';
 <div class="page-head">
     <h1>#<?= (int) $task['id'] ?> <?= e($task['title']) ?> <span class="badge" style="<?= e(task_status_style($task['status'])) ?>"><?= task_status_label($task['status']) ?></span></h1>
     <div>
-        <?php if ($isAdmin): ?><a href="task_edit.php?id=<?= (int) $task['id'] ?>" class="btn-link">Изменить</a> · <?php endif; ?>
+        <?php if ($isAdmin || (int) $task['assignee_id'] === (int) $user['id']): ?><a href="task_edit.php?id=<?= (int) $task['id'] ?>" class="btn-link">Изменить</a> · <?php endif; ?>
         <a href="tasks.php" class="btn-link">← К задачам</a>
     </div>
 </div>
@@ -169,7 +169,7 @@ require __DIR__ . '/includes/header.php';
 <?php endforeach; ?>
 
 <div class="detail-grid">
-    <div><span class="label">Техника</span><a href="equipment_view.php?id=<?= (int) $task['eq_id'] ?>"><?= e($task['inventory_number'] . ' — ' . $task['equipment_name']) ?></a></div>
+    <div><span class="label">Техника</span><?php if (!$taskEquipment): ?>—<?php else: ?><?php foreach ($taskEquipment as $i => $eq): ?><?= $i > 0 ? ', ' : '' ?><a href="equipment_view.php?id=<?= (int) $eq['id'] ?>"><?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?></a><?php endforeach; ?><?php endif; ?></div>
     <div><span class="label">Приоритет</span><span class="badge <?= priority_class($task['priority']) ?>"><?= priority_label($task['priority']) ?></span></div>
     <div><span class="label">Объект</span><?= e($task['object_name'] ?? '—') ?></div>
     <div><span class="label">Механик участка</span><?= e($task['assignee_name'] ?? 'не назначен') ?></div>

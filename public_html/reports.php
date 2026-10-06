@@ -42,7 +42,7 @@ function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $d
         $attStmt = $pdo->prepare(
             "SELECT user_id, SUM(is_present) AS present_days, COUNT(*) AS reported_days,
                     SUM(CASE WHEN is_present THEN
-                        CASE rate_fraction WHEN 'half' THEN 0.5 WHEN 'third' THEN 1/3 WHEN 'quarter' THEN 0.25 ELSE 1 END
+                        CASE rate_fraction WHEN 'half' THEN 0.5 WHEN 'zero' THEN 0 ELSE 1 END
                     ELSE 0 END) AS payable_days
              FROM daily_reports WHERE report_date BETWEEN ? AND ? GROUP BY user_id"
         );
@@ -106,10 +106,12 @@ function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $d
 function build_task_report(PDO $pdo, string $fromDT, string $toDT): array
 {
     $stmt = $pdo->prepare(
-        "SELECT t.id, t.title, e.inventory_number, e.name AS equipment_name, u1.full_name AS assignee_name,
-                t.priority, t.status, t.due_date, t.created_at, t.closed_at
+        "SELECT t.id, t.title, u1.full_name AS assignee_name,
+                t.priority, t.status, t.due_date, t.created_at, t.closed_at,
+                (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+                   FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+                  WHERE te.task_id = t.id) AS equipment_names
          FROM tasks t
-         JOIN equipment e ON e.id = t.equipment_id
          LEFT JOIN users u1 ON u1.id = t.assignee_id
          WHERE t.created_at BETWEEN ? AND ?
          ORDER BY t.created_at DESC"
@@ -122,7 +124,7 @@ function build_task_report(PDO $pdo, string $fromDT, string $toDT): array
         $rows[] = [
             '№' => $t['id'],
             'Задача' => $t['title'],
-            'Техника' => $t['inventory_number'] . ' — ' . $t['equipment_name'],
+            'Техника' => $t['equipment_names'] ?? '—',
             'Исполнитель' => $t['assignee_name'] ?? 'не назначен',
             'Приоритет' => priority_label($t['priority']),
             'Статус' => task_status_label($t['status']),
@@ -140,12 +142,13 @@ function build_equipment_report(PDO $pdo, string $fromDT, string $toDT): array
     $equipment = $pdo->query("SELECT * FROM equipment WHERE is_active = 1 ORDER BY name")->fetchAll();
 
     $taskStmt = $pdo->prepare(
-        "SELECT equipment_id,
+        "SELECT te.equipment_id,
                 COUNT(*) AS total_tasks,
-                SUM(" . sql_is_final() . ") AS completed_tasks,
-                SUM(" . sql_not_final() . " AND due_date IS NOT NULL AND due_date < CURDATE()) AS overdue_tasks
-         FROM tasks WHERE created_at BETWEEN ? AND ?
-         GROUP BY equipment_id"
+                SUM(" . sql_is_final('t') . ") AS completed_tasks,
+                SUM(" . sql_not_final('t') . " AND t.due_date IS NOT NULL AND t.due_date < CURDATE()) AS overdue_tasks
+         FROM tasks t JOIN task_equipment te ON te.task_id = t.id
+         WHERE t.created_at BETWEEN ? AND ?
+         GROUP BY te.equipment_id"
     );
     $taskStmt->execute([$fromDT, $toDT]);
     $stats = [];

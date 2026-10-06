@@ -8,7 +8,7 @@
 require __DIR__ . '/includes/bootstrap.php';
 
 $user = require_login();
-if (!in_array($user['role'], ['admin', 'mechanic'], true)) {
+if (!in_array($user['role'], ['admin', 'operations', 'mechanic'], true)) {
     http_response_code(403);
     die('Доступ запрещён.');
 }
@@ -20,7 +20,7 @@ if (!$targetUserId || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
     redirect('timesheet.php');
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'set_rate' && is_admin()) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'set_rate' && has_full_access()) {
     csrf_verify();
     $rateCode = $_POST['rate_fraction'] ?? 'full';
     if (!array_key_exists($rateCode, rate_fraction_options())) {
@@ -69,10 +69,13 @@ $msgStmt = db()->prepare(
 $msgStmt->execute([$targetUserId, $date]);
 $messages = $msgStmt->fetchAll();
 
+$dayTasks = tasks_due_for_user_on($targetUserId, $date);
+$dayTaskEvents = task_events_for_user_on($targetUserId, $date);
+
 $isOwn = $targetUserId === (int) $user['id'];
 $backUrl = 'timesheet.php?year=' . (int) substr($date, 0, 4) . '&month=' . (int) substr($date, 5, 2);
 $returnParam = 'daily_report_view.php?user_id=' . $targetUserId . '&date=' . $date;
-$changeLog = is_admin() ? daily_report_log($targetUserId, $date) : [];
+$changeLog = has_full_access() ? daily_report_log($targetUserId, $date) : [];
 
 // Доля ставки — одна на весь день (daily_reports.rate_fraction), а не на
 // каждое проверяемое сообщение. Если за день несколько сообщений из MAX,
@@ -97,7 +100,7 @@ require __DIR__ . '/includes/header.php';
         </span>
     </div>
 
-    <?php if ($dayRecord && is_admin() && $dayRecord['is_present']): ?>
+    <?php if ($dayRecord && has_full_access() && $dayRecord['is_present']): ?>
         <div class="rate-display">
             Доля ставки за день: <b><?= e(rate_fraction_label($dayRecord['rate_fraction'] ?? 'full')) ?></b>
             <button type="button" class="btn-link" data-toggle="rateEditor">изменить</button>
@@ -214,7 +217,47 @@ require __DIR__ . '/includes/header.php';
     <?php endif; ?>
 </div>
 
-<?php if (is_admin()): ?>
+<?php if ($dayTasks || $dayTaskEvents): ?>
+<div class="form-card">
+    <?php if ($dayTasks): ?>
+        <h3>Задачи на этот день</h3>
+        <?php foreach ($dayTasks as $t): ?>
+            <div class="task-card <?= task_is_overdue($t) ? 'task-card-overdue' : '' ?>">
+                <a class="task-card-link" href="task_view.php?id=<?= (int) $t['id'] ?>">
+                    <div class="task-card-title">#<?= (int) $t['id'] ?> <?= e($t['title']) ?></div>
+                    <div class="task-card-meta">
+                        <span class="badge <?= priority_class($t['priority']) ?>"><?= priority_label($t['priority']) ?></span>
+                        <span class="badge" style="<?= e(task_status_style($t['status'])) ?>"><?= task_status_label($t['status']) ?></span>
+                    </div>
+                    <div class="task-card-due <?= task_is_overdue($t) ? 'overdue-text' : '' ?>">
+                        срок: <?= fmt_date($t['due_date']) ?><?= task_is_overdue($t) ? ' ⚠ просрочено' : '' ?>
+                    </div>
+                </a>
+            </div>
+        <?php endforeach; ?>
+    <?php endif; ?>
+
+    <?php if ($dayTaskEvents): ?>
+        <h3>Что произошло по задачам в этот день</h3>
+        <ul class="history-list">
+            <?php foreach ($dayTaskEvents as $ev): ?>
+                <li>
+                    <div class="history-meta">
+                        <a href="task_view.php?id=<?= (int) $ev['task_id'] ?>">#<?= (int) $ev['task_id'] ?> <?= e($ev['title']) ?></a>
+                        · <?= fmt_datetime($ev['created_at']) ?>
+                        <?php if ($ev['old_status'] !== $ev['new_status']): ?>
+                            · <?= task_status_label($ev['old_status'] ?? '') ?> → <span class="badge" style="<?= e(task_status_style($ev['new_status'])) ?>"><?= task_status_label($ev['new_status']) ?></span>
+                        <?php endif; ?>
+                    </div>
+                    <?php if ($ev['comment']): ?><div class="history-comment"><?= nl2br(e($ev['comment'])) ?></div><?php endif; ?>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
+
+<?php if (has_full_access()): ?>
     <h2>История изменений</h2>
     <?php if (!$changeLog): ?>
         <p class="hint">Пока не менялось — либо изменений не было, либо ещё не применена миграция

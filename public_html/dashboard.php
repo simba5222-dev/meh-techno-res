@@ -10,8 +10,11 @@ $newUnassigned = (int) $pdo->query("SELECT COUNT(*) FROM tasks WHERE status = " 
 
 // Просроченные задачи (все)
 $overdueStmt = $pdo->query(
-    "SELECT t.*, e.inventory_number, e.name AS equipment_name, u.full_name AS assignee_name
-     FROM tasks t JOIN equipment e ON e.id = t.equipment_id
+    "SELECT t.*, u.full_name AS assignee_name,
+            (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+               FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+              WHERE te.task_id = t.id) AS equipment_names
+     FROM tasks t
      LEFT JOIN users u ON u.id = t.assignee_id
      WHERE t.due_date IS NOT NULL AND t.due_date < CURDATE() AND " . sql_not_final('t') . "
      ORDER BY t.due_date ASC"
@@ -24,8 +27,11 @@ $repairList = $repairStmt->fetchAll();
 
 // Новые задачи, ожидающие реакции механика (новые или возвращённые)
 $pendingStmt = $pdo->query(
-    "SELECT t.*, e.inventory_number, e.name AS equipment_name, u.full_name AS assignee_name
-     FROM tasks t JOIN equipment e ON e.id = t.equipment_id
+    "SELECT t.*, u.full_name AS assignee_name,
+            (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+               FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+              WHERE te.task_id = t.id) AS equipment_names
+     FROM tasks t
      LEFT JOIN users u ON u.id = t.assignee_id
      WHERE t.assignee_id IS NULL AND " . sql_not_final('t') . "
      ORDER BY t.created_at DESC"
@@ -61,7 +67,7 @@ require __DIR__ . '/includes/header.php';
         <tr class="row-overdue" data-href="task_view.php?id=<?= (int) $t['id'] ?>">
             <td>#<?= (int) $t['id'] ?></td>
             <td><a href="task_view.php?id=<?= (int) $t['id'] ?>"><?= e($t['title']) ?></a></td>
-            <td><?= e($t['inventory_number'] . ' — ' . $t['equipment_name']) ?></td>
+            <td><?= e($t['equipment_names'] ?? '—') ?></td>
             <td><?= e($t['assignee_name'] ?? 'не назначен') ?></td>
             <td class="overdue-text"><?= fmt_date($t['due_date']) ?></td>
             <td><span class="badge" style="<?= e(task_status_style($t['status'])) ?>"><?= task_status_label($t['status']) ?></span></td>
@@ -82,7 +88,7 @@ require __DIR__ . '/includes/header.php';
         <tr data-href="task_view.php?id=<?= (int) $t['id'] ?>">
             <td>#<?= (int) $t['id'] ?></td>
             <td><a href="task_view.php?id=<?= (int) $t['id'] ?>"><?= e($t['title']) ?></a></td>
-            <td><?= e($t['inventory_number'] . ' — ' . $t['equipment_name']) ?></td>
+            <td><?= e($t['equipment_names'] ?? '—') ?></td>
             <td><?= e($t['assignee_name'] ?? 'не назначен') ?></td>
             <td><span class="badge" style="<?= e(task_status_style($t['status'])) ?>"><?= task_status_label($t['status']) ?></span></td>
             <td><?= fmt_datetime($t['created_at']) ?></td>

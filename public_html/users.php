@@ -6,7 +6,7 @@ $errors = [];
 $allObjects = objects_list(true);
 
 // Роли, которые может назначать главный механик
-const ROLE_CHOICES = ['admin', 'mechanic', 'fitter', 'manager'];
+const ROLE_CHOICES = ['admin', 'operations', 'mechanic', 'fitter', 'manager'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'create') {
     csrf_verify();
@@ -56,6 +56,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
                 set_user_objects($newId, $objectIds);
             }
 
+            if ($maxUserId !== '') {
+                add_user_max_account($newId, $maxUserId, (int) $user['id']);
+            }
+
             $pdo->commit();
             flash('success', 'Сотрудник добавлен.');
             redirect('users.php');
@@ -86,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'toggl
 $tab = ($_GET['tab'] ?? 'staff') === 'fitters' ? 'fitters' : 'staff';
 
 $sql = "SELECT * FROM users WHERE role " . ($tab === 'fitters' ? '=' : '!=') . " 'fitter'
-        ORDER BY FIELD(role,'admin','manager','mechanic','fitter'), full_name ASC";
+        ORDER BY FIELD(role,'admin','operations','manager','mechanic','fitter'), full_name ASC";
 $users = db()->query($sql)->fetchAll();
 
 require __DIR__ . '/includes/header.php';
@@ -159,6 +163,7 @@ require __DIR__ . '/includes/header.php';
                 <option value="mechanic">Механик участка</option>
                 <option value="fitter">Слесарь (без доступа на сайт)</option>
                 <option value="admin">Главный механик</option>
+                <option value="operations">Отдел эксплуатации</option>
                 <option value="manager">Менеджер (только просмотр техники)</option>
             </select>
         </label>

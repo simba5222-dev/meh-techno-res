@@ -2,7 +2,7 @@
 require __DIR__ . '/includes/bootstrap.php';
 
 if (is_logged_in()) {
-    redirect(is_admin() ? 'dashboard.php' : (is_manager() ? 'equipment.php' : 'tasks.php'));
+    redirect(has_full_access() ? 'dashboard.php' : (is_manager() ? 'equipment.php' : 'tasks.php'));
 }
 
 $error = '';
@@ -15,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($username === '' || $password === '') {
         $error = 'Введите логин и пароль.';
     } elseif (attempt_login($username, $password)) {
-        redirect(is_admin() ? 'dashboard.php' : (is_manager() ? 'equipment.php' : 'tasks.php'));
+        redirect(has_full_access() ? 'dashboard.php' : (is_manager() ? 'equipment.php' : 'tasks.php'));
     } else {
         $error = 'Неверный логин или пароль, либо учётная запись отключена.';
     }

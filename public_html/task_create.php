@@ -1,20 +1,40 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
-$user = require_admin();
+$user = require_login();
+if (!has_full_access() && !is_mechanic()) {
+    http_response_code(403);
+    die('Доступ запрещён.');
+}
 
-$equipmentList = db()->query("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 ORDER BY name")->fetchAll();
-$mechanics = db()->query(
+$isFullAccess = has_full_access();
+$myObjectIds = $isFullAccess ? null : user_object_ids((int) $user['id']);
+
+if ($isFullAccess) {
+    $equipmentList = db()->query("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 ORDER BY name")->fetchAll();
+    $objectsList = objects_list(true);
+} else {
+    // Линейный механик видит только технику своих объектов и без объекта.
+    if ($myObjectIds) {
+        $in = implode(',', array_fill(0, count($myObjectIds), '?'));
+        $stmt = db()->prepare("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 AND (object_id IS NULL OR object_id IN ($in)) ORDER BY name");
+        $stmt->execute($myObjectIds);
+        $equipmentList = $stmt->fetchAll();
+    } else {
+        $equipmentList = db()->query("SELECT id, inventory_number, name FROM equipment WHERE is_active = 1 AND object_id IS NULL ORDER BY name")->fetchAll();
+    }
+    $objectsList = array_filter(objects_list(true), fn ($o) => in_array((int) $o['id'], $myObjectIds, true));
+}
+
+$mechanics = $isFullAccess ? db()->query(
     "SELECT u.id, u.full_name,
             (SELECT GROUP_CONCAT(uo.object_id) FROM user_objects uo WHERE uo.user_id = u.id) AS object_ids
        FROM users u
       WHERE u.role = 'mechanic' AND u.is_active = 1
       ORDER BY u.full_name"
-)->fetchAll();
-
-$objectsList = objects_list(true);
+)->fetchAll() : [];
 
 $form = [
-    'equipment_id' => (int) ($_GET['equipment_id'] ?? 0),
+    'equipment_ids' => isset($_GET['equipment_id']) ? [(int) $_GET['equipment_id']] : [],
     'object_id' => '',
     'title' => '',
     'description' => '',
@@ -28,21 +48,33 @@ $errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
 
-    $form['equipment_id'] = (int) ($_POST['equipment_id'] ?? 0);
+    $form['equipment_ids'] = array_map('intval', (array) ($_POST['equipment_ids'] ?? []));
     $form['object_id'] = $_POST['object_id'] ?? '';
     $form['title'] = trim($_POST['title'] ?? '');
     $form['description'] = trim($_POST['description'] ?? '');
     $form['priority'] = $_POST['priority'] ?? 'normal';
-    $form['assignee_id'] = $_POST['assignee_id'] ?? '';
+    $form['assignee_id'] = $isFullAccess ? ($_POST['assignee_id'] ?? '') : (string) $user['id'];
     $form['due_date'] = $_POST['due_date'] ?? '';
 
-    if (!$form['equipment_id']) $errors[] = 'Выберите технику.';
     if ($form['title'] === '') $errors[] = 'Укажите краткое описание задачи (заголовок).';
     if (!in_array($form['priority'], ['low', 'normal', 'high', 'urgent'], true)) $errors[] = 'Некорректный приоритет.';
     if ($form['due_date'] !== '' && !strtotime($form['due_date'])) $errors[] = 'Некорректная дата срока.';
 
-    $assigneeId = $form['assignee_id'] !== '' ? (int) $form['assignee_id'] : null;
     $objectId = $form['object_id'] !== '' ? (int) $form['object_id'] : null;
+    if (!$isFullAccess && $objectId !== null && !in_array($objectId, $myObjectIds, true)) {
+        $errors[] = 'Этот объект не закреплён за вами.';
+    }
+    if (!$isFullAccess) {
+        $allowedEquipmentIds = array_column($equipmentList, 'id');
+        foreach ($form['equipment_ids'] as $eqId) {
+            if (!in_array($eqId, $allowedEquipmentIds, true)) {
+                $errors[] = 'Выбрана техника, недоступная вам.';
+                break;
+            }
+        }
+    }
+
+    $assigneeId = $form['assignee_id'] !== '' ? (int) $form['assignee_id'] : null;
     $initialStatus = task_status_initial();
 
     if (!$errors) {
@@ -50,14 +82,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->beginTransaction();
         try {
             $stmt = $pdo->prepare(
-                'INSERT INTO tasks (equipment_id, object_id, title, description, priority, status, assignee_id, created_by, due_date)
-                 VALUES (?,?,?,?,?,?,?,?,?)'
+                'INSERT INTO tasks (object_id, title, description, priority, status, assignee_id, created_by, due_date)
+                 VALUES (?,?,?,?,?,?,?,?)'
             );
             $stmt->execute([
-                $form['equipment_id'], $objectId, $form['title'], $form['description'] ?: null, $form['priority'],
+                $objectId, $form['title'], $form['description'] ?: null, $form['priority'],
                 $initialStatus, $assigneeId, $user['id'], $form['due_date'] ?: null,
             ]);
             $taskId = (int) $pdo->lastInsertId();
+
+            set_task_equipment($taskId, $form['equipment_ids']);
 
             $hist = $pdo->prepare('INSERT INTO task_history (task_id, user_id, old_status, new_status, comment) VALUES (?,?,?,?,?)');
             $hist->execute([$taskId, $user['id'], null, $initialStatus, 'Задача создана']);
@@ -85,16 +119,19 @@ require __DIR__ . '/includes/header.php';
 
 <form method="post" class="form-card">
     <?= csrf_field() ?>
-    <label>Техника *
-        <select name="equipment_id" required>
-            <option value="">— выберите —</option>
-            <?php foreach ($equipmentList as $eq): ?>
-                <option value="<?= (int) $eq['id'] ?>" <?= $form['equipment_id'] === (int) $eq['id'] ? 'selected' : '' ?>>
-                    <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?>
-                </option>
-            <?php endforeach; ?>
-        </select>
-    </label>
+    <label>Техника <span class="hint">(необязательно — можно создать задачу без привязки к технике)</span></label>
+    <input type="text" id="equipmentFilter" placeholder="Фильтр по названию или инв. номеру">
+    <div class="people-checklist" id="equipmentChecklist">
+        <?php foreach ($equipmentList as $eq): ?>
+            <label class="checkbox-label" data-filter-text="<?= e(mb_strtolower($eq['inventory_number'] . ' ' . $eq['name'])) ?>">
+                <input type="checkbox" name="equipment_ids[]" value="<?= (int) $eq['id'] ?>" <?= in_array((int) $eq['id'], $form['equipment_ids'], true) ? 'checked' : '' ?>>
+                <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?>
+            </label>
+        <?php endforeach; ?>
+        <?php if (!$equipmentList): ?>
+            <p class="hint" style="padding:10px 16px;">Нет доступной техники.</p>
+        <?php endif; ?>
+    </div>
     <label>Краткое описание (заголовок) *
         <input type="text" name="title" required maxlength="255" value="<?= e($form['title']) ?>" placeholder="напр. Замена масляного фильтра">
     </label>
@@ -110,6 +147,7 @@ require __DIR__ . '/includes/header.php';
                 <?php endforeach; ?>
             </select>
         </label>
+        <?php if ($isFullAccess): ?>
         <label>Механик участка
             <select name="assignee_id" id="assigneeSelect">
                 <option value="">Пока не назначен</option>
@@ -118,6 +156,7 @@ require __DIR__ . '/includes/header.php';
                 <?php endforeach; ?>
             </select>
         </label>
+        <?php endif; ?>
         <label>Приоритет
             <select name="priority">
                 <option value="low" <?= $form['priority'] === 'low' ? 'selected' : '' ?>>Низкий</option>
@@ -156,6 +195,20 @@ require __DIR__ . '/includes/header.php';
 
     objectSelect.addEventListener('change', sync);
     sync();
+})();
+
+(function () {
+    var filterInput = document.getElementById('equipmentFilter');
+    var list = document.getElementById('equipmentChecklist');
+    if (!filterInput || !list) { return; }
+
+    filterInput.addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        list.querySelectorAll('.checkbox-label').forEach(function (label) {
+            var text = label.getAttribute('data-filter-text') || '';
+            label.hidden = q !== '' && text.indexOf(q) === -1;
+        });
+    });
 })();
 </script>
 

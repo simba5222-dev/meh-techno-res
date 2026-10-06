@@ -20,8 +20,8 @@ $user = current_user();
 if (!$user) {
     json_fail('Сессия истекла, войдите заново.', 401);
 }
-if ($user['role'] !== 'admin') {
-    json_fail('Раздел доступен только главному механику.', 403);
+if (!in_array($user['role'], ['admin', 'operations'], true)) {
+    json_fail('Раздел доступен только главному механику и отделу эксплуатации.', 403);
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

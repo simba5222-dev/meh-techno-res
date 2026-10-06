@@ -17,7 +17,7 @@ $tasksStmt = db()->prepare(
      FROM tasks t
      LEFT JOIN users u1 ON u1.id = t.assignee_id
      LEFT JOIN users u2 ON u2.id = t.created_by
-     WHERE t.equipment_id = ?
+     WHERE t.id IN (SELECT task_id FROM task_equipment WHERE equipment_id = ?)
      ORDER BY t.created_at DESC'
 );
 $tasksStmt->execute([$id]);
@@ -28,7 +28,7 @@ require __DIR__ . '/includes/header.php';
 <div class="page-head">
     <h1><?= e($eq['name']) ?> <span class="badge <?= equipment_status_class($eq['status']) ?>"><?= equipment_status_label($eq['status']) ?></span></h1>
     <div>
-        <?php if (is_admin()): ?><a href="equipment_edit.php?id=<?= (int) $eq['id'] ?>" class="btn-link">Изменить</a> · <?php endif; ?>
+        <?php if (has_full_access()): ?><a href="equipment_edit.php?id=<?= (int) $eq['id'] ?>" class="btn-link">Изменить</a> · <?php endif; ?>
         <a href="equipment.php" class="btn-link">← К списку техники</a>
     </div>
 </div>
@@ -49,7 +49,7 @@ require __DIR__ . '/includes/header.php';
 
 <div class="page-head">
     <h2>Задачи по этой технике</h2>
-    <?php if (is_admin()): ?>
+    <?php if (has_full_access()): ?>
         <a href="task_create.php?equipment_id=<?= (int) $eq['id'] ?>" class="btn btn-primary">+ Новая задача</a>
     <?php endif; ?>
 </div>

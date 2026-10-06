@@ -30,6 +30,20 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $action = $_POST['action'] ?? '';
 $dryRun = ($_GET['dry_run'] ?? '') === '1';
 
+if ($action === 'link_account') {
+    $code = trim((string) ($_POST['code'] ?? ''));
+    $maxUserId = trim((string) ($_POST['max_user_id'] ?? ''));
+    if ($code === '' || $maxUserId === '') {
+        json_fail('missing_fields', 400);
+    }
+    $result = consume_max_link_code($code, $maxUserId);
+    if (!$result['ok']) {
+        json_fail($result['error'], 404);
+    }
+    echo json_encode(['ok' => true, 'full_name' => $result['user']['full_name']], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($action !== 'submit_report') {
     json_fail('unknown_action', 400);
 }
@@ -44,7 +58,9 @@ if ($maxUserId === '' || $text === '' || $maxMessageId === '' || $maxChatId === 
 }
 
 $stmt = db()->prepare(
-    "SELECT * FROM users WHERE max_user_id = ? AND role IN ('mechanic','fitter') AND is_active = 1"
+    "SELECT u.* FROM users u
+     JOIN user_max_accounts uma ON uma.user_id = u.id
+     WHERE uma.max_user_id = ? AND u.role IN ('mechanic','fitter') AND u.is_active = 1"
 );
 $stmt->execute([$maxUserId]);
 $sender = $stmt->fetch();

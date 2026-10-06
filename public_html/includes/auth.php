@@ -106,6 +106,19 @@ function is_admin(): bool
     return $user !== null && $user['role'] === 'admin';
 }
 
+function is_operations(): bool
+{
+    $user = current_user();
+    return $user !== null && $user['role'] === 'operations';
+}
+
+/** Полный доступ: главный механик или отдел эксплуатации */
+function has_full_access(): bool
+{
+    $user = current_user();
+    return $user !== null && in_array($user['role'], ['admin', 'operations'], true);
+}
+
 function is_manager(): bool
 {
     $user = current_user();
@@ -134,13 +147,13 @@ function require_login(): array
     return $user;
 }
 
-/** Требовать роль главного механика; иначе 403 */
+/** Требовать полный доступ (главный механик или отдел эксплуатации); иначе 403 */
 function require_admin(): array
 {
     $user = require_login();
-    if ($user['role'] !== 'admin') {
+    if (!in_array($user['role'], ['admin', 'operations'], true)) {
         http_response_code(403);
-        die('Доступ запрещён. Раздел доступен только главному механику.');
+        die('Доступ запрещён. Раздел доступен только главному механику и отделу эксплуатации.');
     }
     return $user;
 }

@@ -6,7 +6,7 @@ if ($user['role'] === 'manager') {
     redirect('equipment.php');
 }
 
-$isAdmin = $user['role'] === 'admin';
+$isAdmin = has_full_access();
 
 $assigneeFilter  = $isAdmin ? ($_GET['assignee_id'] ?? '') : (string) $user['id'];
 $objectFilter    = (int) ($_GET['object_id'] ?? 0);
@@ -16,15 +16,17 @@ $overdueOnly     = isset($_GET['overdue']);
 $unassignedOnly  = $isAdmin && isset($_GET['unassigned']);
 $view            = ($_GET['view'] ?? 'board') === 'list' ? 'list' : 'board';
 
-$sql = "SELECT t.*, e.inventory_number, e.name AS equipment_name,
+$sql = "SELECT t.*,
         u1.full_name AS assignee_name, u2.full_name AS creator_name,
         o.name AS object_name,
         (SELECT COUNT(*) FROM task_photos p WHERE p.task_id = t.id) AS photo_count,
         (SELECT GROUP_CONCAT(uu.full_name ORDER BY uu.full_name SEPARATOR ', ')
            FROM task_assignees ta JOIN users uu ON uu.id = ta.user_id
-          WHERE ta.task_id = t.id) AS fitters
+          WHERE ta.task_id = t.id) AS fitters,
+        (SELECT GROUP_CONCAT(ee.inventory_number SEPARATOR ', ')
+           FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+          WHERE te.task_id = t.id) AS equipment_names
         FROM tasks t
-        JOIN equipment e ON e.id = t.equipment_id
         LEFT JOIN users u1 ON u1.id = t.assignee_id
         LEFT JOIN users u2 ON u2.id = t.created_by
         LEFT JOIN objects o ON o.id = t.object_id
@@ -48,7 +50,8 @@ if ($objectFilter) {
 }
 
 if ($equipmentFilter !== '') {
-    $sql .= ' AND (e.name LIKE ? OR e.inventory_number LIKE ?)';
+    $sql .= ' AND EXISTS (SELECT 1 FROM task_equipment te JOIN equipment ee ON ee.id = te.equipment_id
+                            WHERE te.task_id = t.id AND (ee.name LIKE ? OR ee.inventory_number LIKE ?))';
     $like = '%' . $equipmentFilter . '%';
     $params[] = $like;
     $params[] = $like;
@@ -101,7 +104,7 @@ require __DIR__ . '/includes/header.php';
             <a href="<?= e($boardUrl) ?>" class="view-toggle-btn <?= $view === 'board' ? 'active' : '' ?>">Канбан</a>
             <a href="<?= e($listUrl) ?>" class="view-toggle-btn <?= $view === 'list' ? 'active' : '' ?>">Список</a>
         </div>
-        <?php if ($isAdmin): ?>
+        <?php if ($isAdmin || is_mechanic()): ?>
             <a href="task_create.php" class="btn btn-primary">+ Новая задача</a>
         <?php endif; ?>
     </div>
@@ -149,7 +152,7 @@ require __DIR__ . '/includes/header.php';
         <tr class="<?= task_is_overdue($t) ? 'row-overdue' : '' ?>" data-href="task_view.php?id=<?= (int) $t['id'] ?>">
             <td>#<?= (int) $t['id'] ?></td>
             <td><a href="task_view.php?id=<?= (int) $t['id'] ?>"><?= e($t['title']) ?></a></td>
-            <td><?= e($t['inventory_number'] . ' — ' . $t['equipment_name']) ?></td>
+            <td><?= e($t['equipment_names'] ?? '—') ?></td>
             <td><?= e($t['object_name'] ?? '—') ?></td>
             <?php if ($isAdmin): ?><td><?= e($t['assignee_name'] ?? 'не назначен') ?></td><?php endif; ?>
             <td><?= e($t['fitters'] ?? '—') ?></td>
@@ -183,7 +186,9 @@ require __DIR__ . '/includes/header.php';
                 <div class="task-card <?= task_is_overdue($t) ? 'task-card-overdue' : '' ?>" data-task-id="<?= (int) $t['id'] ?>" draggable="false">
                     <a class="task-card-link" href="task_view.php?id=<?= (int) $t['id'] ?>">
                         <div class="task-card-title">#<?= (int) $t['id'] ?> <?= e($t['title']) ?></div>
-                        <div class="task-card-eq"><?= e($t['inventory_number'] . ' · ' . $t['equipment_name']) ?></div>
+                        <?php if ($t['equipment_names']): ?>
+                        <div class="task-card-eq"><?= e($t['equipment_names']) ?></div>
+                        <?php endif; ?>
                         <?php if ($t['object_name']): ?>
                             <div class="task-card-object"><?= e($t['object_name']) ?></div>
                         <?php endif; ?>

@@ -1,6 +1,45 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
-$user = require_admin();
+$user = require_login();
+if (!has_full_access() && !is_mechanic()) {
+    http_response_code(403);
+    die('Доступ запрещён.');
+}
+$isFullAccess = has_full_access();
+
+/** Отрисовать одну строку табеля (общая для механиков и слесарей) */
+function render_timesheet_row(array $person, int $year, int $month, int $daysInMonth, array $grid, array $pendingGrid, array $daysWorked, array $rateSum): void
+{
+    $uid = (int) $person['id'];
+    echo '<tr>';
+    echo '<td class="timesheet-name-col"><a href="daily_report_history.php?user_id=' . $uid . '">' . e($person['full_name']) . '</a></td>';
+    for ($d = 1; $d <= $daysInMonth; $d++) {
+        $cell = $grid[$uid][$d] ?? null;
+        $pendingCount = $pendingGrid[$uid][$d] ?? 0;
+        $cellClass = $cell ? ($pendingCount > 0 ? 'ts-pending' : ($cell['is_present'] ? 'ts-present' : 'ts-absent')) : 'ts-empty';
+        $dateStr = sprintf('%04d-%02d-%02d', $year, $month, $d);
+        $rateCode = $cell['rate_fraction'] ?? 'full';
+        $rateGlyph = ($cell && $cell['is_present']) ? ($rateCode === 'full' ? '1' : rate_fraction_glyph($rateCode)) : '';
+        $mark = $cell ? ($cell['is_present'] ? '✓' : '×') : '';
+        $cellTitle = $cell && $cell['is_present'] ? rate_fraction_label($rateCode) : '';
+        if ($cell && $cell['summary']) {
+            $cellTitle = $cellTitle ? ($cellTitle . ' — ' . $cell['summary']) : $cell['summary'];
+        }
+        echo '<td class="timesheet-cell ' . $cellClass . '" title="' . e($cellTitle) . '">';
+        if ($cell) {
+            echo '<a href="daily_report_view.php?user_id=' . $uid . '&date=' . $dateStr . '">';
+            echo $mark . ($pendingCount > 1 ? ' (' . $pendingCount . ')' : '');
+            if ($rateGlyph) {
+                echo '<span class="ts-rate">' . e($rateGlyph) . '</span>';
+            }
+            echo '</a>';
+        }
+        echo '</td>';
+    }
+    echo '<td class="timesheet-total-col">' . (int) ($daysWorked[$uid] ?? 0) . '</td>';
+    echo '<td class="timesheet-total-col">' . fmt_days($rateSum[$uid] ?? 0) . '</td>';
+    echo '</tr>';
+}
 
 $pdo = db();
 
@@ -32,6 +71,26 @@ foreach ($crewObjects as &$crewObj) {
     $crewObj['crew'] = object_crew((int) $crewObj['id']);
 }
 unset($crewObj);
+
+// Слесари без бригады: не входят ни в crew, ни в unassigned ни одного
+// объекта с механиком (сами либо не закреплены за объектом, либо их
+// объект без единого механика).
+$coveredFitterIds = [];
+foreach ($crewObjects as $co) {
+    foreach ($co['crew']['crew'] as $list) {
+        foreach ($list as $f) {
+            $coveredFitterIds[] = (int) $f['id'];
+        }
+    }
+    foreach ($co['crew']['unassigned'] as $f) {
+        $coveredFitterIds[] = (int) $f['id'];
+    }
+}
+$allFitters = users_of_role('fitter');
+$fittersWithoutBrigade = array_filter($allFitters, fn ($f) => !in_array((int) $f['id'], $coveredFitterIds, true));
+
+$myObjectIds = $isFullAccess ? [] : user_object_ids((int) $user['id']);
+$myCrewObjects = $isFullAccess ? [] : array_filter($crewObjects, fn ($co) => in_array((int) $co['id'], $myObjectIds, true));
 
 $reportsStmt = $pdo->prepare(
     'SELECT dr.*, u.full_name FROM daily_reports dr JOIN users u ON u.id = dr.user_id
@@ -90,6 +149,7 @@ require __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($isFullAccess): ?>
 <div class="table-wrap">
 <table class="data-table timesheet-grid">
     <thead>
@@ -107,43 +167,98 @@ require __DIR__ . '/includes/header.php';
         <tr><td colspan="<?= $daysInMonth + 3 ?>" class="empty-cell">Механики ещё не заведены.</td></tr>
     <?php endif; ?>
     <?php foreach ($mechanics as $m): ?>
-        <tr>
-            <td class="timesheet-name-col"><a href="daily_report_history.php?user_id=<?= (int) $m['id'] ?>"><?= e($m['full_name']) ?></a></td>
-            <?php for ($d = 1; $d <= $daysInMonth; $d++): $cell = $grid[(int) $m['id']][$d] ?? null;
-                $pendingCount = $pendingGrid[(int) $m['id']][$d] ?? 0;
-                $cellClass = $cell ? ($pendingCount > 0 ? 'ts-pending' : ($cell['is_present'] ? 'ts-present' : 'ts-absent')) : 'ts-empty';
-                $dateStr = sprintf('%04d-%02d-%02d', $year, $month, $d);
-                $rateCode = $cell['rate_fraction'] ?? 'full';
-                // Показываем долю ставки всегда, пока день закрыт — не только
-                // когда она не целая: владелец попросил явное поле, а не
-                // «догадайтесь по отсутствию значка». Целая ставка — «1»,
-                // тем же рядом цифр, что и ½/⅓/¼.
-                $rateGlyph = ($cell && $cell['is_present']) ? ($rateCode === 'full' ? '1' : rate_fraction_glyph($rateCode)) : '';
-                $mark = $cell ? ($cell['is_present'] ? '✓' : '×') : '';
-                $cellTitle = $cell && $cell['is_present'] ? rate_fraction_label($rateCode) : '';
-                if ($cell && $cell['summary']) {
-                    $cellTitle = $cellTitle ? ($cellTitle . ' — ' . $cell['summary']) : $cell['summary'];
-                }
-            ?>
-                <td class="timesheet-cell <?= $cellClass ?>" title="<?= e($cellTitle) ?>">
-                    <?php if ($cell): ?>
-                        <a href="daily_report_view.php?user_id=<?= (int) $m['id'] ?>&date=<?= $dateStr ?>">
-                            <?= $mark ?><?= $pendingCount > 1 ? ' (' . $pendingCount . ')' : '' ?>
-                            <?php if ($rateGlyph): ?><span class="ts-rate"><?= e($rateGlyph) ?></span><?php endif; ?>
-                        </a>
-                    <?php endif; ?>
-                </td>
-            <?php endfor; ?>
-            <td class="timesheet-total-col"><?= (int) ($daysWorked[(int) $m['id']] ?? 0) ?></td>
-            <td class="timesheet-total-col"><?= fmt_days($rateSum[(int) $m['id']] ?? 0) ?></td>
-        </tr>
+        <?php render_timesheet_row($m, $year, $month, $daysInMonth, $grid, $pendingGrid, $daysWorked, $rateSum); ?>
     <?php endforeach; ?>
     </tbody>
 </table>
 </div>
 <p class="hint">✓ — был на работе (мелкой цифрой — доля ставки, если не целая), × — не был, пусто — отчёт не подан.
 Жёлтая ячейка — отчёт ещё не проверен. Клик по имени открывает все отчёты сотрудника, клик по ячейке — отчёт за день и его проверку.</p>
+<?php endif; ?>
 
+<h2>Слесари</h2>
+<?php
+// Для линейного механика — только свои объекты и только своя бригада
+// внутри них, без чужих механиков и без «не распределённых».
+$fitterObjects = $isFullAccess ? $crewObjects : $myCrewObjects;
+?>
+<?php if (!$fitterObjects): ?>
+    <p class="hint"><?= $isFullAccess ? 'Пока нет ни одного объекта с закреплённым механиком.' : 'Вы не закреплены ни за одним объектом.' ?></p>
+<?php endif; ?>
+<?php foreach ($fitterObjects as $co): $crew = $co['crew']; ?>
+    <h3><?= e($co['name']) ?></h3>
+    <?php
+        $mechanicsToShow = $isFullAccess ? $crew['mechanics'] : array_filter($crew['mechanics'], fn ($m) => (int) $m['id'] === (int) $user['id']);
+    ?>
+    <?php foreach ($mechanicsToShow as $m): $fitters = $crew['crew'][(int) $m['id']] ?? []; ?>
+        <p class="hint">Бригада механика <?= e($m['full_name']) ?></p>
+        <div class="table-wrap">
+        <table class="data-table timesheet-grid">
+            <thead>
+                <tr>
+                    <th class="timesheet-name-col">Слесарь</th>
+                    <?php for ($d = 1; $d <= $daysInMonth; $d++): ?>
+                        <th><?= $d ?></th>
+                    <?php endfor; ?>
+                    <th class="timesheet-total-col">Отработано</th>
+                    <th class="timesheet-total-col">Сумма по ставке</th>
+                </tr>
+            </thead>
+            <tbody>
+            <?php if (!$fitters): ?>
+                <tr><td colspan="<?= $daysInMonth + 3 ?>" class="empty-cell">В этой бригаде пока нет слесарей.</td></tr>
+            <?php endif; ?>
+            <?php foreach ($fitters as $f): ?>
+                <?php render_timesheet_row($f, $year, $month, $daysInMonth, $grid, $pendingGrid, $daysWorked, $rateSum); ?>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+        </div>
+    <?php endforeach; ?>
+    <?php if ($isFullAccess && $crew['unassigned']): ?>
+        <p class="hint">Не распределены (<?= e($co['name']) ?>)</p>
+        <div class="table-wrap">
+        <table class="data-table timesheet-grid">
+            <thead>
+                <tr>
+                    <th class="timesheet-name-col">Слесарь</th>
+                    <?php for ($d = 1; $d <= $daysInMonth; $d++): ?><th><?= $d ?></th><?php endfor; ?>
+                    <th class="timesheet-total-col">Отработано</th>
+                    <th class="timesheet-total-col">Сумма по ставке</th>
+                </tr>
+            </thead>
+            <tbody>
+            <?php foreach ($crew['unassigned'] as $f): ?>
+                <?php render_timesheet_row($f, $year, $month, $daysInMonth, $grid, $pendingGrid, $daysWorked, $rateSum); ?>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+        </div>
+    <?php endif; ?>
+<?php endforeach; ?>
+
+<?php if ($isFullAccess && $fittersWithoutBrigade): ?>
+    <h3>Слесари без бригады</h3>
+    <div class="table-wrap">
+    <table class="data-table timesheet-grid">
+        <thead>
+            <tr>
+                <th class="timesheet-name-col">Слесарь</th>
+                <?php for ($d = 1; $d <= $daysInMonth; $d++): ?><th><?= $d ?></th><?php endfor; ?>
+                <th class="timesheet-total-col">Отработано</th>
+                <th class="timesheet-total-col">Сумма по ставке</th>
+            </tr>
+        </thead>
+        <tbody>
+        <?php foreach ($fittersWithoutBrigade as $f): ?>
+            <?php render_timesheet_row($f, $year, $month, $daysInMonth, $grid, $pendingGrid, $daysWorked, $rateSum); ?>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    </div>
+<?php endif; ?>
+
+<?php if ($isFullAccess): ?>
 <h2>Бригады</h2>
 <p class="hint">Кто из слесарей кому подчинён на объекте. Перетащите карточку слесаря к другому механику —
 мышью или пальцем, либо выберите механика в списке под карточкой. «Не распределены» — слесари
@@ -240,5 +355,6 @@ require __DIR__ . '/includes/header.php';
     </tbody>
 </table>
 </div>
+<?php endif; ?>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>

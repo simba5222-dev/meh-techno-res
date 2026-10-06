@@ -60,7 +60,7 @@ $historyStmt = $pdo->prepare(
 $historyStmt->execute([$user['id']]);
 $history = $historyStmt->fetchAll();
 
-$canReview = in_array($user['role'], ['admin', 'mechanic'], true);
+$canReview = in_array($user['role'], ['admin', 'operations', 'mechanic'], true);
 $pendingMaxReports = [];
 $pendingSiteReports = [];
 if ($canReview) {
@@ -125,7 +125,7 @@ require __DIR__ . '/includes/header.php';
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
-            <?php if (is_admin()): ?>
+            <?php if (has_full_access()): ?>
                 <form method="post" action="max_report_review.php" class="review-form">
                     <?= csrf_field() ?>
                     <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
@@ -177,7 +177,7 @@ require __DIR__ . '/includes/header.php';
                 <span class="hint"><?= e(role_label($r['author_role'])) ?> · <?= fmt_date($r['report_date']) ?></span>
             </div>
             <p class="report-summary-cell"><?= nl2br(e($r['summary'])) ?></p>
-            <?php if (is_admin()): ?>
+            <?php if (has_full_access()): ?>
                 <form method="post" action="daily_report_review.php" class="review-form">
                     <?= csrf_field() ?>
                     <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">

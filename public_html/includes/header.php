@@ -18,7 +18,7 @@ $currentPage = basename($_SERVER['SCRIPT_NAME']);
   <aside class="sidebar">
     <?php
         $homeHref = match ($user['role']) {
-            'admin' => 'dashboard.php',
+            'admin', 'operations' => 'dashboard.php',
             'manager' => 'equipment.php',
             default => 'tasks.php',
         };
@@ -27,7 +27,7 @@ $currentPage = basename($_SERVER['SCRIPT_NAME']);
         <span class="brand-plate"><img class="brand-logo" src="assets/logo-techno-res.png" alt="<?= e(BRAND_PREFIX . BRAND_SUFFIX) ?>"></span>
     </a>
     <nav id="mainNav">
-        <?php if ($user['role'] === 'admin'): ?>
+        <?php if (has_full_access()): ?>
             <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php','task_create.php','task_edit.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Задачи</a>
             <a href="timesheet.php" class="<?= in_array($currentPage, ['timesheet.php','daily_report_history.php']) ? 'active' : '' ?>"><?= nav_icon('calendar') ?>Табель</a>
             <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>"><?= nav_icon('check-o') ?>Проверка отчётов</a>
@@ -36,6 +36,11 @@ $currentPage = basename($_SERVER['SCRIPT_NAME']);
             <a href="reports.php" class="<?= $currentPage === 'reports.php' ? 'active' : '' ?>"><?= nav_icon('chart') ?>Отчёты</a>
             <a href="settings.php" class="<?= in_array($currentPage, ['settings.php','equipment.php','equipment_view.php','equipment_edit.php','users.php','user_edit.php','statuses.php']) ? 'active' : '' ?>"><?= nav_icon('gear') ?>Настройки</a>
         <?php elseif ($user['role'] === 'manager'): ?>
+            <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>"><?= nav_icon('truck') ?>Парк техники</a>
+        <?php elseif ($user['role'] === 'mechanic'): ?>
+            <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php','task_create.php','task_edit.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Мои задачи</a>
+            <a href="timesheet.php" class="<?= $currentPage === 'timesheet.php' ? 'active' : '' ?>"><?= nav_icon('calendar') ?>Табель</a>
+            <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>"><?= nav_icon('check-o') ?>Мой отчёт</a>
             <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>"><?= nav_icon('truck') ?>Парк техники</a>
         <?php else: ?>
             <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Мои задачи</a>

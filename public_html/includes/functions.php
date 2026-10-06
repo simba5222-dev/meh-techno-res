@@ -195,7 +195,7 @@ function sql_is_final(string $alias = ''): string
 function statuses_allowed_for_role(string $role): array
 {
     $column = match ($role) {
-        'admin' => 'allow_admin',
+        'admin', 'operations' => 'allow_admin',
         'mechanic' => 'allow_mechanic',
         'fitter' => 'allow_fitter',
         default => null,
@@ -456,8 +456,7 @@ function rate_fraction_label(string $code): string
 {
     return match ($code) {
         'half' => '1/2',
-        'third' => '1/3',
-        'quarter' => '1/4',
+        'zero' => '0',
         default => 'целая ставка',
     };
 }
@@ -467,8 +466,7 @@ function rate_fraction_value(string $code): float
 {
     return match ($code) {
         'half' => 0.5,
-        'third' => 1 / 3,
-        'quarter' => 0.25,
+        'zero' => 0.0,
         default => 1.0,
     };
 }
@@ -478,8 +476,7 @@ function rate_fraction_glyph(string $code): string
 {
     return match ($code) {
         'half' => '½',
-        'third' => '⅓',
-        'quarter' => '¼',
+        'zero' => '0',
         default => '',
     };
 }
@@ -487,7 +484,7 @@ function rate_fraction_glyph(string $code): string
 /** Все варианты доли ставки, код => подпись — для select */
 function rate_fraction_options(): array
 {
-    return ['full' => 'Целая ставка', 'half' => '1/2', 'third' => '1/3', 'quarter' => '1/4'];
+    return ['full' => 'Целая ставка', 'half' => '1/2', 'zero' => '0'];
 }
 
 /** Сумма дней (с учётом доли ставки) без лишних нулей после точки: 0, 10, 0.5, 0.33 */
@@ -572,11 +569,101 @@ function daily_report_log(int $userId, string $reportDate): array
     }
 }
 
+/** Все MAX-аккаунты, привязанные к сотруднику (их может быть несколько) */
+function user_max_accounts(int $userId): array
+{
+    try {
+        $stmt = db()->prepare('SELECT * FROM user_max_accounts WHERE user_id = ? ORDER BY created_at');
+        $stmt->execute([$userId]);
+        return $stmt->fetchAll();
+    } catch (PDOException $ex) {
+        return [];
+    }
+}
+
+/** Привязать ещё один MAX ID к сотруднику. false — если ID уже занят кем-то другим. */
+function add_user_max_account(int $userId, string $maxUserId, ?int $addedBy = null, ?string $label = null): bool
+{
+    try {
+        $stmt = db()->prepare('INSERT INTO user_max_accounts (user_id, max_user_id, label, added_by) VALUES (?,?,?,?)');
+        $stmt->execute([$userId, $maxUserId, $label, $addedBy]);
+        return true;
+    } catch (PDOException $ex) {
+        return false;
+    }
+}
+
+/** Отвязать MAX-аккаунт по id записи в user_max_accounts */
+function remove_user_max_account(int $id): void
+{
+    db()->prepare('DELETE FROM user_max_accounts WHERE id = ?')->execute([$id]);
+}
+
+/**
+ * Нормализовать телефон к виду 7XXXXXXXXXX (только цифры) — не ключ для
+ * автоматической склейки дублей, а подсказка админу при ручном поиске по
+ * телефону (формат ввода не контролируется — могут быть любые +7/8/скобки).
+ */
+function normalize_phone(?string $phone): ?string
+{
+    if ($phone === null || trim($phone) === '') {
+        return null;
+    }
+    $digits = preg_replace('/\D+/', '', $phone);
+    if ($digits === '') {
+        return null;
+    }
+    if (strlen($digits) === 11 && $digits[0] === '8') {
+        $digits = '7' . substr($digits, 1);
+    } elseif (strlen($digits) === 10) {
+        $digits = '7' . $digits;
+    }
+    return $digits;
+}
+
+/** Сгенерировать одноразовый код привязки MAX-аккаунта (срок — 30 минут) */
+function create_max_link_code(int $userId, int $createdBy): string
+{
+    $code = (string) random_int(100000, 999999);
+    $stmt = db()->prepare(
+        'INSERT INTO max_link_codes (user_id, code, created_by, expires_at) VALUES (?,?,?, DATE_ADD(NOW(), INTERVAL 30 MINUTE))'
+    );
+    $stmt->execute([$userId, $code, $createdBy]);
+    return $code;
+}
+
+/**
+ * Погасить код привязки — вызывается из bot_api.php, когда слесарь/механик
+ * присылает код в чат MAX. Возвращает ['ok'=>bool, 'user'=>array|null, 'error'=>string|null].
+ */
+function consume_max_link_code(string $code, string $maxUserId): array
+{
+    $pdo = db();
+    $stmt = $pdo->prepare('SELECT * FROM max_link_codes WHERE code = ? AND used_at IS NULL AND expires_at > NOW()');
+    $stmt->execute([$code]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        return ['ok' => false, 'user' => null, 'error' => 'code_invalid_or_expired'];
+    }
+
+    if (!add_user_max_account((int) $row['user_id'], $maxUserId, (int) $row['created_by'])) {
+        return ['ok' => false, 'user' => null, 'error' => 'max_id_already_linked'];
+    }
+
+    $pdo->prepare('UPDATE max_link_codes SET used_at = NOW(), used_by_max_user_id = ? WHERE id = ?')
+        ->execute([$maxUserId, $row['id']]);
+
+    $u = $pdo->prepare('SELECT * FROM users WHERE id = ?');
+    $u->execute([$row['user_id']]);
+    return ['ok' => true, 'user' => $u->fetch(), 'error' => null];
+}
+
 /** Человекочитаемое название роли */
 function role_label(string $role): string
 {
     return match ($role) {
         'admin' => 'Главный механик',
+        'operations' => 'Отдел эксплуатации',
         'mechanic' => 'Механик участка',
         'fitter' => 'Слесарь',
         'manager' => 'Менеджер',
@@ -832,9 +919,9 @@ function change_task_status(array $task, string $newStatus, array $actor, string
 
         if ($statusRow['writes_report']) {
             $noteLine = 'Задача #' . $taskId . ' «' . $task['title'] . '»';
-            if (!empty($task['inventory_number'])) {
-                $noteLine .= ' (' . $task['inventory_number']
-                    . (!empty($task['equipment_name']) ? ' — ' . $task['equipment_name'] : '') . ')';
+            $eqList = task_equipment($taskId);
+            if ($eqList) {
+                $noteLine .= ' (' . implode(', ', array_column($eqList, 'inventory_number')) . ')';
             }
             $noteLine .= ' — ' . mb_strtolower($statusRow['name']) . '.';
             if ($comment !== '') {
@@ -897,5 +984,75 @@ function set_task_assignees(int $taskId, array $userIds, int $assignedBy): void
         if ($userId > 0) {
             $ins->execute([$taskId, $userId, $assignedBy]);
         }
+    }
+}
+
+/**
+ * Задачи, у которых срок (due_date) выпадает на этот день, и человек в них
+ * задействован — как механик-исполнитель или как слесарь (task_assignees).
+ * Для раздела «Задачи на этот день» в daily_report_view.php — план на день,
+ * не трогает task_is_overdue() (та сравнивает due_date с текущей датой,
+ * а не с датой страницы).
+ */
+function tasks_due_for_user_on(int $userId, string $date): array
+{
+    $stmt = db()->prepare(
+        'SELECT DISTINCT t.*
+           FROM tasks t
+           LEFT JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?
+          WHERE t.due_date = ? AND (t.assignee_id = ? OR ta.user_id IS NOT NULL)
+          ORDER BY FIELD(t.priority,\'urgent\',\'high\',\'normal\',\'low\')'
+    );
+    $stmt->execute([$userId, $date, $userId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Фактические события по задачам этого человека в этот день (смены
+ * статуса) — та же логика получателей, что в append_daily_report_note():
+ * сам менял статус, либо назначен слесарем на задачу, по которой статус
+ * менялся.
+ */
+function task_events_for_user_on(int $userId, string $date): array
+{
+    $stmt = db()->prepare(
+        'SELECT DISTINCT h.id, h.task_id, h.old_status, h.new_status, h.comment, h.created_at, t.title
+           FROM task_history h
+           JOIN tasks t ON t.id = h.task_id
+           LEFT JOIN task_assignees ta ON ta.task_id = h.task_id AND ta.user_id = ?
+          WHERE DATE(h.created_at) = ? AND (h.user_id = ? OR ta.user_id IS NOT NULL)
+          ORDER BY h.created_at'
+    );
+    $stmt->execute([$userId, $date, $userId]);
+    return $stmt->fetchAll();
+}
+
+/** Техника, привязанная к задаче (задача может быть без техники вовсе) */
+function task_equipment(int $taskId): array
+{
+    $stmt = db()->prepare(
+        'SELECT e.id, e.inventory_number, e.name FROM task_equipment te
+         JOIN equipment e ON e.id = te.equipment_id
+         WHERE te.task_id = ? ORDER BY e.name'
+    );
+    $stmt->execute([$taskId]);
+    return $stmt->fetchAll();
+}
+
+/** Переписать список техники на задаче (полная замена, как set_task_assignees) */
+function set_task_equipment(int $taskId, array $equipmentIds): void
+{
+    $pdo = db();
+    $del = $pdo->prepare('DELETE FROM task_equipment WHERE task_id = ?');
+    $del->execute([$taskId]);
+
+    $equipmentIds = array_values(array_unique(array_filter(array_map('intval', $equipmentIds))));
+    if (!$equipmentIds) {
+        return;
+    }
+
+    $ins = $pdo->prepare('INSERT IGNORE INTO task_equipment (task_id, equipment_id) VALUES (?,?)');
+    foreach ($equipmentIds as $equipmentId) {
+        $ins->execute([$taskId, $equipmentId]);
     }
 }

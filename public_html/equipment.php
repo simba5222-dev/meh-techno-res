@@ -2,7 +2,7 @@
 require __DIR__ . '/includes/bootstrap.php';
 $user = require_login();
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete' && is_admin()) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete' && has_full_access()) {
     csrf_verify();
     $deleteId = (int) ($_POST['equipment_id'] ?? 0);
     if ($deleteId) {
@@ -38,7 +38,11 @@ $equipmentList = $stmt->fetchAll();
 
 // Количество активных (незакрытых) задач по каждой единице техники — для быстрого взгляда
 $activeCounts = [];
-$countStmt = db()->query("SELECT equipment_id, COUNT(*) AS cnt FROM tasks WHERE " . sql_not_final() . " GROUP BY equipment_id");
+$countStmt = db()->query(
+    "SELECT te.equipment_id, COUNT(*) AS cnt FROM tasks t
+     JOIN task_equipment te ON te.task_id = t.id
+     WHERE " . sql_not_final('t') . " GROUP BY te.equipment_id"
+);
 foreach ($countStmt->fetchAll() as $row) {
     $activeCounts[(int) $row['equipment_id']] = (int) $row['cnt'];
 }
@@ -47,7 +51,7 @@ require __DIR__ . '/includes/header.php';
 ?>
 <div class="page-head">
     <h1>Техника</h1>
-    <?php if (is_admin()): ?>
+    <?php if (has_full_access()): ?>
         <a href="equipment_edit.php" class="btn btn-primary">+ Добавить технику</a>
     <?php endif; ?>
 </div>
@@ -98,7 +102,7 @@ require __DIR__ . '/includes/header.php';
             <td><?= $activeCounts[(int) $eq['id']] ?? 0 ?></td>
             <td class="actions-cell">
                 <a href="equipment_view.php?id=<?= (int) $eq['id'] ?>">Открыть</a>
-                <?php if (is_admin()): ?>
+                <?php if (has_full_access()): ?>
                     · <a href="equipment_edit.php?id=<?= (int) $eq['id'] ?>">Изменить</a>
                     · <form method="post" class="inline-form" onsubmit="return confirm('Удалить эту технику из парка? Действие можно отменить только через администратора БД.');">
                         <?= csrf_field() ?>
