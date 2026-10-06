@@ -46,6 +46,20 @@ foreach ($periodReports as $r) {
     $grid[(int) $r['user_id']][$day] = $r;
 }
 
+// Итог по месяцу на человека: сколько дней отработано (целым счётом) и
+// сумма по доле ставки (та же формула, что в ЗП — нецелые дни считаются
+// частями, а не целыми днями).
+$daysWorked = [];
+$rateSum = [];
+foreach ($periodReports as $r) {
+    if (!$r['is_present']) {
+        continue;
+    }
+    $uid = (int) $r['user_id'];
+    $daysWorked[$uid] = ($daysWorked[$uid] ?? 0) + 1;
+    $rateSum[$uid] = ($rateSum[$uid] ?? 0) + rate_fraction_value($r['rate_fraction'] ?? 'full');
+}
+
 $pendingCountStmt = $pdo->prepare(
     "SELECT user_id, report_date, COUNT(*) AS pending_count
        FROM max_reports
@@ -84,11 +98,13 @@ require __DIR__ . '/includes/header.php';
             <?php for ($d = 1; $d <= $daysInMonth; $d++): ?>
                 <th><?= $d ?></th>
             <?php endfor; ?>
+            <th class="timesheet-total-col">Отработано</th>
+            <th class="timesheet-total-col">Сумма по ставке</th>
         </tr>
     </thead>
     <tbody>
     <?php if (!$mechanics): ?>
-        <tr><td colspan="<?= $daysInMonth + 1 ?>" class="empty-cell">Механики ещё не заведены.</td></tr>
+        <tr><td colspan="<?= $daysInMonth + 3 ?>" class="empty-cell">Механики ещё не заведены.</td></tr>
     <?php endif; ?>
     <?php foreach ($mechanics as $m): ?>
         <tr>
@@ -118,6 +134,8 @@ require __DIR__ . '/includes/header.php';
                     <?php endif; ?>
                 </td>
             <?php endfor; ?>
+            <td class="timesheet-total-col"><?= (int) ($daysWorked[(int) $m['id']] ?? 0) ?></td>
+            <td class="timesheet-total-col"><?= fmt_days($rateSum[(int) $m['id']] ?? 0) ?></td>
         </tr>
     <?php endforeach; ?>
     </tbody>

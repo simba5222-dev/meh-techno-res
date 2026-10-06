@@ -364,6 +364,7 @@ dialog.modal form .form-row { margin-bottom: 0; }
 .timesheet-name-col { text-align: left !important; position: sticky; left: 0; background: #fff; min-width: 160px; z-index: 1; }
 .timesheet-grid thead .timesheet-name-col { background: #fafbfc; }
 .timesheet-cell { font-weight: 700; }
+.timesheet-total-col { border-left: 2px solid var(--border); font-weight: 700; background: #fafbfc; min-width: 70px; }
 .ts-present { background: var(--success-bg); color: var(--success); }
 .ts-absent { background: var(--danger-bg); color: var(--danger); }
 .ts-empty { color: var(--text-muted); }
