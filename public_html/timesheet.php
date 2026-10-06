@@ -4,35 +4,6 @@ $user = require_admin();
 
 $pdo = db();
 
-$errors = [];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'upsert') {
-    csrf_verify();
-
-    $targetUserId = (int) ($_POST['user_id'] ?? 0);
-    $reportDate = $_POST['report_date'] ?? '';
-    $isPresent = isset($_POST['is_present']) ? 1 : 0;
-    $summary = trim($_POST['summary'] ?? '');
-
-    if (!$targetUserId) {
-        $errors[] = 'Выберите механика.';
-    }
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $reportDate)) {
-        $errors[] = 'Некорректная дата.';
-    }
-
-    if (!$errors) {
-        $stmt = $pdo->prepare(
-            'INSERT INTO daily_reports (user_id, report_date, is_present, summary)
-             VALUES (?,?,?,?)
-             ON DUPLICATE KEY UPDATE is_present = VALUES(is_present), summary = VALUES(summary), updated_at = CURRENT_TIMESTAMP'
-        );
-        $stmt->execute([$targetUserId, $reportDate, $isPresent, $summary ?: null]);
-        flash('success', 'Запись табеля сохранена.');
-        redirect('timesheet.php?year=' . (int) substr($reportDate, 0, 4) . '&month=' . (int) substr($reportDate, 5, 2));
-    }
-}
-
 $year = (int) ($_GET['year'] ?? date('Y'));
 $month = (int) ($_GET['month'] ?? date('n'));
 if ($month < 1 || $month > 12) {
@@ -47,6 +18,20 @@ $daysInMonth = (int) date('t', strtotime($firstDay));
 $lastDay = sprintf('%04d-%02d-%02d', $year, $month, $daysInMonth);
 
 $mechanics = $pdo->query("SELECT id, full_name FROM users WHERE role = 'mechanic' AND is_active = 1 ORDER BY full_name")->fetchAll();
+
+// Бригады: объекты, где есть хоть один механик — под каждым его слесари.
+// Объект без единого механика сюда не попадает: распределять некого.
+$crewObjects = $pdo->query(
+    "SELECT DISTINCT o.id, o.name FROM objects o
+       JOIN user_objects uo ON uo.object_id = o.id
+       JOIN users u ON u.id = uo.user_id AND u.role = 'mechanic' AND u.is_active = 1
+      WHERE o.is_active = 1
+      ORDER BY o.name"
+)->fetchAll();
+foreach ($crewObjects as &$crewObj) {
+    $crewObj['crew'] = object_crew((int) $crewObj['id']);
+}
+unset($crewObj);
 
 $reportsStmt = $pdo->prepare(
     'SELECT dr.*, u.full_name FROM daily_reports dr JOIN users u ON u.id = dr.user_id
@@ -91,10 +76,6 @@ require __DIR__ . '/includes/header.php';
     </div>
 </div>
 
-<?php foreach ($errors as $err): ?>
-    <div class="flash flash-error"><?= e($err) ?></div>
-<?php endforeach; ?>
-
 <div class="table-wrap">
 <table class="data-table timesheet-grid">
     <thead>
@@ -111,16 +92,29 @@ require __DIR__ . '/includes/header.php';
     <?php endif; ?>
     <?php foreach ($mechanics as $m): ?>
         <tr>
-            <td class="timesheet-name-col"><?= e($m['full_name']) ?></td>
+            <td class="timesheet-name-col"><a href="daily_report_history.php?user_id=<?= (int) $m['id'] ?>"><?= e($m['full_name']) ?></a></td>
             <?php for ($d = 1; $d <= $daysInMonth; $d++): $cell = $grid[(int) $m['id']][$d] ?? null;
                 $pendingCount = $pendingGrid[(int) $m['id']][$d] ?? 0;
                 $cellClass = $cell ? ($pendingCount > 0 ? 'ts-pending' : ($cell['is_present'] ? 'ts-present' : 'ts-absent')) : 'ts-empty';
                 $dateStr = sprintf('%04d-%02d-%02d', $year, $month, $d);
+                $rateCode = $cell['rate_fraction'] ?? 'full';
+                // Показываем долю ставки всегда, пока день закрыт — не только
+                // когда она не целая: владелец попросил явное поле, а не
+                // «догадайтесь по отсутствию значка». Целая ставка — «1»,
+                // тем же рядом цифр, что и ½/⅓/¼.
+                $rateGlyph = ($cell && $cell['is_present']) ? ($rateCode === 'full' ? '1' : rate_fraction_glyph($rateCode)) : '';
+                $mark = $cell ? ($cell['is_present'] ? '✓' : '×') : '';
+                $cellTitle = $cell && $cell['is_present'] ? rate_fraction_label($rateCode) : '';
+                if ($cell && $cell['summary']) {
+                    $cellTitle = $cellTitle ? ($cellTitle . ' — ' . $cell['summary']) : $cell['summary'];
+                }
             ?>
-                <td class="timesheet-cell <?= $cellClass ?>"
-                    title="<?= $cell && $cell['summary'] ? e($cell['summary']) : '' ?>">
+                <td class="timesheet-cell <?= $cellClass ?>" title="<?= e($cellTitle) ?>">
                     <?php if ($cell): ?>
-                        <a href="daily_report_view.php?user_id=<?= (int) $m['id'] ?>&date=<?= $dateStr ?>"><?= $cell['is_present'] ? '✓' : '×' ?><?= $pendingCount > 1 ? ' (' . $pendingCount . ')' : '' ?></a>
+                        <a href="daily_report_view.php?user_id=<?= (int) $m['id'] ?>&date=<?= $dateStr ?>">
+                            <?= $mark ?><?= $pendingCount > 1 ? ' (' . $pendingCount . ')' : '' ?>
+                            <?php if ($rateGlyph): ?><span class="ts-rate"><?= e($rateGlyph) ?></span><?php endif; ?>
+                        </a>
                     <?php endif; ?>
                 </td>
             <?php endfor; ?>
@@ -129,45 +123,99 @@ require __DIR__ . '/includes/header.php';
     </tbody>
 </table>
 </div>
-<p class="hint">✓ — был на работе, × — не был, пусто — отчёт не подан. Жёлтая ячейка — отчёт ещё не проверен, нажмите на неё. Клик по любой заполненной ячейке открывает отчёт и проверку.</p>
+<p class="hint">✓ — был на работе (мелкой цифрой — доля ставки, если не целая), × — не был, пусто — отчёт не подан.
+Жёлтая ячейка — отчёт ещё не проверен. Клик по имени открывает все отчёты сотрудника, клик по ячейке — отчёт за день и его проверку.</p>
 
-<h2>Добавить / изменить запись вручную</h2>
-<form method="post" class="form-card">
-    <?= csrf_field() ?>
-    <input type="hidden" name="action" value="upsert">
-    <div class="form-row">
-        <label>Механик
-            <select name="user_id" required>
-                <option value="">— выберите —</option>
-                <?php foreach ($mechanics as $m): ?>
-                    <option value="<?= (int) $m['id'] ?>"><?= e($m['full_name']) ?></option>
+<h2>Бригады</h2>
+<p class="hint">Кто из слесарей кому подчинён на объекте. Перетащите карточку слесаря к другому механику —
+мышью или пальцем, либо выберите механика в списке под карточкой. «Не распределены» — слесари
+на объекте, которым пока не назначили старшего.</p>
+<?php if (!$crewObjects): ?>
+    <p class="hint">Пока нет ни одного объекта с закреплённым механиком — бригадам тут не из чего сложиться.</p>
+<?php endif; ?>
+<?php foreach ($crewObjects as $co): $crew = $co['crew']; ?>
+    <h3><?= e($co['name']) ?></h3>
+    <div class="kanban crew-board" data-object-id="<?= (int) $co['id'] ?>" data-csrf="<?= e(csrf_token()) ?>">
+        <?php foreach ($crew['mechanics'] as $m):
+            $fitters = $crew['crew'][(int) $m['id']] ?? []; ?>
+            <div class="kanban-col kanban-col-droppable" data-supervisor-id="<?= (int) $m['id'] ?>">
+                <div class="kanban-col-head"><?= e($m['full_name']) ?> <span class="count"><?= count($fitters) ?></span></div>
+                <div class="kanban-col-body">
+                    <?php if (!$fitters): ?>
+                        <div class="kanban-empty">пусто</div>
+                    <?php endif; ?>
+                    <?php foreach ($fitters as $f): ?>
+                        <div class="task-card fitter-card" data-fitter-id="<?= (int) $f['id'] ?>">
+                            <div class="task-card-title"><?= e($f['full_name']) ?></div>
+                            <div class="task-card-move">
+                                <select class="task-move-select fitter-move-select" data-fitter-id="<?= (int) $f['id'] ?>">
+                                    <option value="">— выбрать механика —</option>
+                                    <?php foreach ($crew['mechanics'] as $opt): ?>
+                                        <option value="<?= (int) $opt['id'] ?>" <?= (int) $opt['id'] === (int) $m['id'] ? 'selected' : '' ?>><?= e($opt['full_name']) ?></option>
+                                    <?php endforeach; ?>
+                                    <option value="none">не распределён</option>
+                                </select>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+        <?php endforeach; ?>
+        <div class="kanban-col kanban-col-droppable" data-supervisor-id="none">
+            <div class="kanban-col-head">Не распределены <span class="count"><?= count($crew['unassigned']) ?></span></div>
+            <div class="kanban-col-body">
+                <?php if (!$crew['unassigned']): ?>
+                    <div class="kanban-empty">пусто</div>
+                <?php endif; ?>
+                <?php foreach ($crew['unassigned'] as $f): ?>
+                    <div class="task-card fitter-card" data-fitter-id="<?= (int) $f['id'] ?>">
+                        <div class="task-card-title"><?= e($f['full_name']) ?></div>
+                        <div class="task-card-move">
+                            <select class="task-move-select fitter-move-select" data-fitter-id="<?= (int) $f['id'] ?>">
+                                <option value="" selected>— выбрать механика —</option>
+                                <?php foreach ($crew['mechanics'] as $opt): ?>
+                                    <option value="<?= (int) $opt['id'] ?>"><?= e($opt['full_name']) ?></option>
+                                <?php endforeach; ?>
+                                <option value="none">не распределён</option>
+                            </select>
+                        </div>
+                    </div>
                 <?php endforeach; ?>
-            </select>
-        </label>
-        <label>Дата
-            <input type="date" name="report_date" required value="<?= e($firstDay) ?>" max="<?= e(date('Y-m-d')) ?>">
-        </label>
+            </div>
+        </div>
     </div>
-    <label class="checkbox-label"><input type="checkbox" name="is_present" value="1" checked> был(а) на работе</label>
-    <label>Отчёт / примечание
-        <textarea name="summary" rows="3"></textarea>
-    </label>
-    <button type="submit" class="btn btn-primary">Сохранить запись</button>
+<?php endforeach; ?>
+
+<h2>Сформировать отчёт</h2>
+<form method="get" action="reports.php" class="form-card">
+    <input type="hidden" name="type" value="mechanic">
+    <div class="people-checklist">
+        <?php foreach ($mechanics as $m): ?>
+            <label class="checkbox-label"><input type="checkbox" name="user_ids[]" value="<?= (int) $m['id'] ?>"> <?= e($m['full_name']) ?></label>
+        <?php endforeach; ?>
+    </div>
+    <p class="hint">Никого не отметили — отчёт соберётся по всем механикам.</p>
+    <div class="form-row">
+        <label>С <input type="date" name="from" value="<?= e($firstDay) ?>"></label>
+        <label>По <input type="date" name="to" value="<?= e($lastDay) ?>"></label>
+    </div>
+    <button type="submit" class="btn btn-primary">Сформировать</button>
 </form>
 
 <h2>Отчёты за период (<?= fmt_date($firstDay) ?> — <?= fmt_date($lastDay) ?>)</h2>
 <div class="table-wrap">
 <table class="data-table">
-    <thead><tr><th>Дата</th><th>Механик</th><th>Присутствие</th><th>Отчёт</th></tr></thead>
+    <thead><tr><th>Дата</th><th>Механик</th><th>Присутствие</th><th>Доля ставки</th><th>Отчёт</th></tr></thead>
     <tbody>
     <?php if (!$periodReports): ?>
-        <tr><td colspan="4" class="empty-cell">Отчётов за этот период нет.</td></tr>
+        <tr><td colspan="5" class="empty-cell">Отчётов за этот период нет.</td></tr>
     <?php endif; ?>
     <?php foreach ($periodReports as $r): ?>
-        <tr>
+        <tr data-href="daily_report_view.php?user_id=<?= (int) $r['user_id'] ?>&date=<?= e($r['report_date']) ?>">
             <td><?= fmt_date($r['report_date']) ?></td>
             <td><?= e($r['full_name']) ?></td>
             <td><span class="badge <?= $r['is_present'] ? 'badge-verified' : 'badge-rejected' ?>"><?= $r['is_present'] ? 'Был' : 'Не был' ?></span></td>
+            <td><?= $r['is_present'] ? e(rate_fraction_label($r['rate_fraction'] ?? 'full')) : '—' ?></td>
             <td class="report-summary-cell"><?= $r['summary'] ? nl2br(e($r['summary'])) : '—' ?></td>
         </tr>
     <?php endforeach; ?>

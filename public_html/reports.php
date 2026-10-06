@@ -19,17 +19,42 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
 }
 $fromDT = $dateFrom . ' 00:00:00';
 $toDT = $dateTo . ' 23:59:59';
+$selectedUserIds = array_filter(array_map('intval', $_GET['user_ids'] ?? []));
 
 // ---- Отчёт по механикам ----
-function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $dateFrom, string $dateTo): array
+function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $dateFrom, string $dateTo, array $selectedUserIds): array
 {
-    $mechanics = $pdo->query("SELECT id, full_name FROM users WHERE role = 'mechanic' AND is_active = 1 ORDER BY full_name")->fetchAll();
+    $sql = "SELECT id, full_name FROM users WHERE role = 'mechanic' AND is_active = 1";
+    $params = [];
+    if ($selectedUserIds) {
+        $sql .= ' AND id IN (' . implode(',', array_fill(0, count($selectedUserIds), '?')) . ')';
+        $params = $selectedUserIds;
+    }
+    $sql .= ' ORDER BY full_name';
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $mechanics = $stmt->fetchAll();
 
-    $attStmt = $pdo->prepare(
-        'SELECT user_id, SUM(is_present) AS present_days, COUNT(*) AS reported_days
-         FROM daily_reports WHERE report_date BETWEEN ? AND ? GROUP BY user_id'
-    );
-    $attStmt->execute([$dateFrom, $dateTo]);
+    // rate_fraction — новый столбец (миграция archive/db-2026-10-05/). Пока она не
+    // применена на хостинге, страница не должна падать — считаем долю ставки
+    // целой для всех, как было раньше.
+    try {
+        $attStmt = $pdo->prepare(
+            "SELECT user_id, SUM(is_present) AS present_days, COUNT(*) AS reported_days,
+                    SUM(CASE WHEN is_present THEN
+                        CASE rate_fraction WHEN 'half' THEN 0.5 WHEN 'third' THEN 1/3 WHEN 'quarter' THEN 0.25 ELSE 1 END
+                    ELSE 0 END) AS payable_days
+             FROM daily_reports WHERE report_date BETWEEN ? AND ? GROUP BY user_id"
+        );
+        $attStmt->execute([$dateFrom, $dateTo]);
+    } catch (PDOException $ex) {
+        $attStmt = $pdo->prepare(
+            'SELECT user_id, SUM(is_present) AS present_days, COUNT(*) AS reported_days,
+                    SUM(is_present) AS payable_days
+             FROM daily_reports WHERE report_date BETWEEN ? AND ? GROUP BY user_id'
+        );
+        $attStmt->execute([$dateFrom, $dateTo]);
+    }
     $attendance = [];
     foreach ($attStmt->fetchAll() as $row) {
         $attendance[(int) $row['user_id']] = $row;
@@ -63,10 +88,12 @@ function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $d
     $rows = [];
     foreach ($mechanics as $m) {
         $id = (int) $m['id'];
+        $payable = (float) ($attendance[$id]['payable_days'] ?? 0);
         $rows[] = [
             'Механик' => $m['full_name'],
             'Дней с отчётом' => (int) ($attendance[$id]['reported_days'] ?? 0),
             'Дней на работе' => (int) ($attendance[$id]['present_days'] ?? 0),
+            'Дней к оплате' => fmt_days($payable),
             'Задач создано за период' => (int) ($taskStats[$id]['total_tasks'] ?? 0),
             'Из них выполнено (проверено)' => (int) ($taskStats[$id]['completed_tasks'] ?? 0),
             'Просрочено сейчас' => (int) ($overdue[$id] ?? 0),
@@ -141,6 +168,7 @@ function build_equipment_report(PDO $pdo, string $fromDT, string $toDT): array
     return $rows;
 }
 
+$rowLinks = [];
 switch ($type) {
     case 'task':
         $rows = build_task_report($pdo, $fromDT, $toDT);
@@ -151,8 +179,22 @@ switch ($type) {
         $reportTitle = 'Отчёт по технике';
         break;
     default:
-        $rows = build_mechanic_report($pdo, $fromDT, $toDT, $dateFrom, $dateTo);
+        $rows = build_mechanic_report($pdo, $fromDT, $toDT, $dateFrom, $dateTo, $selectedUserIds);
         $reportTitle = 'Отчёт по механикам';
+        // Строки идут в том же порядке, что и этот список (ORDER BY full_name
+        // с тем же фильтром $selectedUserIds) — отсюда берём id для клика по строке.
+        $mechSql = "SELECT id FROM users WHERE role = 'mechanic' AND is_active = 1";
+        $mechParams = [];
+        if ($selectedUserIds) {
+            $mechSql .= ' AND id IN (' . implode(',', array_fill(0, count($selectedUserIds), '?')) . ')';
+            $mechParams = $selectedUserIds;
+        }
+        $mechSql .= ' ORDER BY full_name';
+        $mechStmt = $pdo->prepare($mechSql);
+        $mechStmt->execute($mechParams);
+        foreach ($mechStmt->fetchAll(PDO::FETCH_COLUMN) as $i => $mid) {
+            $rowLinks[$i] = 'daily_report_history.php?user_id=' . (int) $mid;
+        }
         break;
 }
 
@@ -171,6 +213,10 @@ if (($_GET['export'] ?? '') === 'csv') {
     exit;
 }
 
+$csvParams = $_GET;
+$csvParams['export'] = 'csv';
+$csvUrl = 'reports.php?' . http_build_query($csvParams);
+
 require __DIR__ . '/includes/header.php';
 ?>
 <div class="page-head">
@@ -188,8 +234,26 @@ require __DIR__ . '/includes/header.php';
     <label class="hint">С <input type="date" name="from" value="<?= e($dateFrom) ?>"></label>
     <label class="hint">По <input type="date" name="to" value="<?= e($dateTo) ?>"></label>
     <button type="submit" class="btn">Применить</button>
-    <a class="btn" href="reports.php?type=<?= e($type) ?>&from=<?= e($dateFrom) ?>&to=<?= e($dateTo) ?>&export=csv">Скачать CSV</a>
+    <a class="btn" href="<?= e($csvUrl) ?>">Скачать CSV</a>
 </form>
+
+<?php if ($type === 'mechanic'): ?>
+<form method="get" class="form-card">
+    <input type="hidden" name="type" value="mechanic">
+    <input type="hidden" name="from" value="<?= e($dateFrom) ?>">
+    <input type="hidden" name="to" value="<?= e($dateTo) ?>">
+    <label>Сотрудники в отчёте <span class="hint">(никого не отметили — все механики)</span></label>
+    <div class="people-checklist">
+        <?php foreach ($pdo->query("SELECT id, full_name FROM users WHERE role='mechanic' AND is_active=1 ORDER BY full_name")->fetchAll() as $m): ?>
+            <label class="checkbox-label">
+                <input type="checkbox" name="user_ids[]" value="<?= (int) $m['id'] ?>" <?= in_array((int) $m['id'], $selectedUserIds, true) ? 'checked' : '' ?>>
+                <?= e($m['full_name']) ?>
+            </label>
+        <?php endforeach; ?>
+    </div>
+    <button type="submit" class="btn">Применить выбор</button>
+</form>
+<?php endif; ?>
 
 <h2><?= e($reportTitle) ?> (<?= fmt_date($dateFrom) ?> — <?= fmt_date($dateTo) ?>)</h2>
 <div class="table-wrap">
@@ -199,8 +263,8 @@ require __DIR__ . '/includes/header.php';
         <tr><?php foreach (array_keys($rows[0]) as $col): ?><th><?= e($col) ?></th><?php endforeach; ?></tr>
     </thead>
     <tbody>
-        <?php foreach ($rows as $r): ?>
-            <tr><?php foreach ($r as $val): ?><td><?= e((string) $val) ?></td><?php endforeach; ?></tr>
+        <?php foreach ($rows as $i => $r): ?>
+            <tr<?= isset($rowLinks[$i]) ? ' data-href="' . e($rowLinks[$i]) . '"' : '' ?>><?php foreach ($r as $val): ?><td><?= e((string) $val) ?></td><?php endforeach; ?></tr>
         <?php endforeach; ?>
     </tbody>
     <?php else: ?>

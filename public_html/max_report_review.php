@@ -28,6 +28,7 @@ csrf_verify();
 $reportId = (int) ($_POST['report_id'] ?? 0);
 $verdict = (string) ($_POST['verdict'] ?? '');
 $comment = trim((string) ($_POST['comment'] ?? ''));
+$rateFraction = (string) ($_POST['rate_fraction'] ?? '');
 
 $allowedVerdicts = ['approved', 'rejected', 'partial'];
 if (!$reportId || !in_array($verdict, $allowedVerdicts, true)) {
@@ -56,6 +57,17 @@ $upd = db()->prepare(
     'UPDATE max_reports SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?'
 );
 $upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
+
+// Доля ставки выбирается в той же форме, что и вердикт «Принято»/«Частично»
+// (решение владельца 05.10.2026) — пишем в daily_reports того же человека/дня.
+if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateFraction, rate_fraction_options())) {
+    try {
+        $rateUpd = db()->prepare('UPDATE daily_reports SET rate_fraction = ? WHERE user_id = ? AND report_date = ?');
+        $rateUpd->execute([$rateFraction, $report['user_id'], $report['report_date']]);
+    } catch (PDOException $ex) {
+        // rate_fraction появляется миграцией archive/db-2026-10-05/ — без нее просто не пишем долю.
+    }
+}
 
 $verdictText = match ($verdict) {
     'approved' => 'Отчёт принят.',

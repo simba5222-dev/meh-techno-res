@@ -12,6 +12,9 @@ $assigneeFilter  = $isAdmin ? ($_GET['assignee_id'] ?? '') : (string) $user['id'
 $objectFilter    = (int) ($_GET['object_id'] ?? 0);
 $equipmentFilter = trim($_GET['equipment'] ?? '');
 $showClosed      = isset($_GET['show_closed']);
+$overdueOnly     = isset($_GET['overdue']);
+$unassignedOnly  = $isAdmin && isset($_GET['unassigned']);
+$view            = ($_GET['view'] ?? 'board') === 'list' ? 'list' : 'board';
 
 $sql = "SELECT t.*, e.inventory_number, e.name AS equipment_name,
         u1.full_name AS assignee_name, u2.full_name AS creator_name,
@@ -28,9 +31,15 @@ $sql = "SELECT t.*, e.inventory_number, e.name AS equipment_name,
         WHERE 1=1";
 $params = [];
 
-if ($assigneeFilter !== '') {
+if ($unassignedOnly) {
+    $sql .= ' AND t.assignee_id IS NULL';
+} elseif ($assigneeFilter !== '') {
     $sql .= ' AND t.assignee_id = ?';
     $params[] = (int) $assigneeFilter;
+}
+
+if ($overdueOnly) {
+    $sql .= ' AND t.due_date IS NOT NULL AND t.due_date < CURDATE()';
 }
 
 if ($objectFilter) {
@@ -78,16 +87,28 @@ $allowedStatuses = statuses_allowed_for_role($user['role']);
 $mechanicsForFilter = $isAdmin ? users_of_role('mechanic') : [];
 $objectsForFilter = objects_list(true);
 
+$viewParams = $_GET;
+unset($viewParams['view']);
+$boardUrl = 'tasks.php?' . http_build_query(array_merge($viewParams, ['view' => 'board']));
+$listUrl  = 'tasks.php?' . http_build_query(array_merge($viewParams, ['view' => 'list']));
+
 require __DIR__ . '/includes/header.php';
 ?>
 <div class="page-head">
     <h1><?= $isAdmin ? 'Задачи' : 'Мои задачи' ?></h1>
-    <?php if ($isAdmin): ?>
-        <a href="task_create.php" class="btn btn-primary">+ Новая задача</a>
-    <?php endif; ?>
+    <div class="page-head-actions">
+        <div class="view-toggle">
+            <a href="<?= e($boardUrl) ?>" class="view-toggle-btn <?= $view === 'board' ? 'active' : '' ?>">Канбан</a>
+            <a href="<?= e($listUrl) ?>" class="view-toggle-btn <?= $view === 'list' ? 'active' : '' ?>">Список</a>
+        </div>
+        <?php if ($isAdmin): ?>
+            <a href="task_create.php" class="btn btn-primary">+ Новая задача</a>
+        <?php endif; ?>
+    </div>
 </div>
 
 <form method="get" class="filter-bar">
+    <input type="hidden" name="view" value="<?= e($view) ?>">
     <?php if ($isAdmin): ?>
         <select name="assignee_id">
             <option value="">Все механики</option>
@@ -102,10 +123,45 @@ require __DIR__ . '/includes/header.php';
             <option value="<?= (int) $o['id'] ?>" <?= $objectFilter === (int) $o['id'] ? 'selected' : '' ?>><?= e($o['name']) ?></option>
         <?php endforeach; ?>
     </select>
-    <input type="text" name="equipment" placeholder="Поиск по технике" value="<?= e($equipmentFilter) ?>">
+    <span class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+        <input type="text" name="equipment" placeholder="Поиск по технике" value="<?= e($equipmentFilter) ?>">
+    </span>
+    <label class="checkbox-label"><input type="checkbox" name="overdue" value="1" <?= $overdueOnly ? 'checked' : '' ?> onchange="this.form.submit()"> только просроченные</label>
+    <?php if ($isAdmin): ?>
+        <label class="checkbox-label"><input type="checkbox" name="unassigned" value="1" <?= $unassignedOnly ? 'checked' : '' ?> onchange="this.form.submit()"> без исполнителя</label>
+    <?php endif; ?>
     <label class="checkbox-label"><input type="checkbox" name="show_closed" value="1" <?= $showClosed ? 'checked' : '' ?> onchange="this.form.submit()"> показать закрытые</label>
     <button type="submit" class="btn">Применить</button>
 </form>
+
+<?php if ($view === 'list'): ?>
+<div class="table-wrap">
+<table class="data-table">
+    <thead>
+        <tr><th>№</th><th>Задача</th><th>Техника</th><th>Объект</th><?php if ($isAdmin): ?><th>Исполнитель</th><?php endif; ?><th>Слесари</th><th>Приоритет</th><th>Статус</th><th>Срок</th></tr>
+    </thead>
+    <tbody>
+    <?php if (!$allTasks): ?>
+        <tr><td colspan="<?= $isAdmin ? 9 : 8 ?>" class="empty-cell">Задач не найдено.</td></tr>
+    <?php endif; ?>
+    <?php foreach ($allTasks as $t): ?>
+        <tr class="<?= task_is_overdue($t) ? 'row-overdue' : '' ?>" data-href="task_view.php?id=<?= (int) $t['id'] ?>">
+            <td>#<?= (int) $t['id'] ?></td>
+            <td><a href="task_view.php?id=<?= (int) $t['id'] ?>"><?= e($t['title']) ?></a></td>
+            <td><?= e($t['inventory_number'] . ' — ' . $t['equipment_name']) ?></td>
+            <td><?= e($t['object_name'] ?? '—') ?></td>
+            <?php if ($isAdmin): ?><td><?= e($t['assignee_name'] ?? 'не назначен') ?></td><?php endif; ?>
+            <td><?= e($t['fitters'] ?? '—') ?></td>
+            <td><span class="badge <?= priority_class($t['priority']) ?>"><?= priority_label($t['priority']) ?></span></td>
+            <td><span class="badge" style="<?= e(task_status_style($t['status'])) ?>"><?= task_status_label($t['status']) ?></span></td>
+            <td class="<?= task_is_overdue($t) ? 'overdue-text' : '' ?>"><?= $t['due_date'] ? fmt_date($t['due_date']) : '—' ?></td>
+        </tr>
+    <?php endforeach; ?>
+    </tbody>
+</table>
+</div>
+<?php else: ?>
 
 <p class="hint kanban-hint">Карточку можно перетащить в другую колонку — мышью или пальцем. Доступны только те колонки, в которые вам разрешено переводить задачи.</p>
 
@@ -163,5 +219,6 @@ require __DIR__ . '/includes/header.php';
     </div>
     <?php endforeach; ?>
 </div>
+<?php endif; ?>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>

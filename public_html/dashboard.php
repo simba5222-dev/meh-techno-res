@@ -8,21 +8,6 @@ $activeTasks = (int) $pdo->query("SELECT COUNT(*) FROM tasks WHERE " . sql_not_f
 $overdueCount = (int) $pdo->query("SELECT COUNT(*) FROM tasks WHERE due_date IS NOT NULL AND due_date < CURDATE() AND " . sql_not_final())->fetchColumn();
 $newUnassigned = (int) $pdo->query("SELECT COUNT(*) FROM tasks WHERE status = " . $pdo->quote(task_status_initial()) . " AND assignee_id IS NULL")->fetchColumn();
 
-// Механики и их текущая загрузка
-$mechanics = $pdo->query("SELECT id, full_name, phone FROM users WHERE role='mechanic' AND is_active=1 ORDER BY full_name")->fetchAll();
-
-$tasksByMechanic = [];
-$taskStmt = $pdo->prepare(
-    "SELECT t.*, e.inventory_number, e.name AS equipment_name
-     FROM tasks t JOIN equipment e ON e.id = t.equipment_id
-     WHERE t.assignee_id = ? AND " . sql_not_final('t') . "
-     ORDER BY FIELD(t.priority,'urgent','high','normal','low'), t.due_date IS NULL, t.due_date ASC"
-);
-foreach ($mechanics as $m) {
-    $taskStmt->execute([$m['id']]);
-    $tasksByMechanic[$m['id']] = $taskStmt->fetchAll();
-}
-
 // Просроченные задачи (все)
 $overdueStmt = $pdo->query(
     "SELECT t.*, e.inventory_number, e.name AS equipment_name, u.full_name AS assignee_name
@@ -55,39 +40,15 @@ require __DIR__ . '/includes/header.php';
 </div>
 
 <div class="stat-row">
-    <div class="stat-tile"><div class="stat-num"><?= $activeTasks ?></div><div class="stat-label">Активных задач</div></div>
-    <div class="stat-tile <?= $overdueCount > 0 ? 'stat-danger' : '' ?>"><div class="stat-num"><?= $overdueCount ?></div><div class="stat-label">Просрочено</div></div>
-    <div class="stat-tile <?= $newUnassigned > 0 ? 'stat-warn' : '' ?>"><div class="stat-num"><?= $newUnassigned ?></div><div class="stat-label">Без исполнителя</div></div>
-</div>
-
-<h2>Кто чем занят</h2>
-<div class="mechanic-grid">
-    <?php foreach ($mechanics as $m): $mTasks = $tasksByMechanic[$m['id']]; ?>
-        <div class="mechanic-card">
-            <div class="mechanic-card-head">
-                <strong><?= e($m['full_name']) ?></strong>
-                <span class="count-pill"><?= count($mTasks) ?></span>
-            </div>
-            <?php if (!$mTasks): ?>
-                <div class="mechanic-free">Свободен, активных задач нет</div>
-            <?php else: ?>
-                <ul class="mechanic-task-list">
-                    <?php foreach ($mTasks as $t): ?>
-                        <li class="<?= task_is_overdue($t) ? 'row-overdue' : '' ?>">
-                            <a href="task_view.php?id=<?= (int) $t['id'] ?>">#<?= (int) $t['id'] ?> <?= e($t['title']) ?></a>
-                            <div class="mechanic-task-meta">
-                                <?= e($t['inventory_number']) ?> · <span class="badge" style="<?= e(task_status_style($t['status'])) ?>"><?= task_status_label($t['status']) ?></span>
-                                <?php if ($t['due_date']): ?> · срок <?= fmt_date($t['due_date']) ?><?= task_is_overdue($t) ? ' ⚠' : '' ?><?php endif; ?>
-                            </div>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
-        </div>
-    <?php endforeach; ?>
-    <?php if (!$mechanics): ?>
-        <p class="empty-cell">Механики ещё не заведены. <a href="users.php">Добавить пользователя</a>.</p>
-    <?php endif; ?>
+    <a class="stat-tile stat-tile-link" href="tasks.php">
+        <div class="stat-num"><?= $activeTasks ?></div><div class="stat-label">Активных задач</div>
+    </a>
+    <a class="stat-tile stat-tile-link <?= $overdueCount > 0 ? 'stat-danger' : '' ?>" href="tasks.php?overdue=1">
+        <div class="stat-num"><?= $overdueCount ?></div><div class="stat-label">Просрочено</div>
+    </a>
+    <a class="stat-tile stat-tile-link <?= $newUnassigned > 0 ? 'stat-warn' : '' ?>" href="tasks.php?unassigned=1">
+        <div class="stat-num"><?= $newUnassigned ?></div><div class="stat-label">Без исполнителя</div>
+    </a>
 </div>
 
 <?php if ($overdueTasks): ?>
@@ -97,7 +58,7 @@ require __DIR__ . '/includes/header.php';
     <thead><tr><th>№</th><th>Задача</th><th>Техника</th><th>Исполнитель</th><th>Срок</th><th>Статус</th></tr></thead>
     <tbody>
     <?php foreach ($overdueTasks as $t): ?>
-        <tr class="row-overdue">
+        <tr class="row-overdue" data-href="task_view.php?id=<?= (int) $t['id'] ?>">
             <td>#<?= (int) $t['id'] ?></td>
             <td><a href="task_view.php?id=<?= (int) $t['id'] ?>"><?= e($t['title']) ?></a></td>
             <td><?= e($t['inventory_number'] . ' — ' . $t['equipment_name']) ?></td>
@@ -118,7 +79,7 @@ require __DIR__ . '/includes/header.php';
     <thead><tr><th>№</th><th>Задача</th><th>Техника</th><th>Исполнитель</th><th>Статус</th><th>Создана</th></tr></thead>
     <tbody>
     <?php foreach ($pendingTasks as $t): ?>
-        <tr>
+        <tr data-href="task_view.php?id=<?= (int) $t['id'] ?>">
             <td>#<?= (int) $t['id'] ?></td>
             <td><a href="task_view.php?id=<?= (int) $t['id'] ?>"><?= e($t['title']) ?></a></td>
             <td><?= e($t['inventory_number'] . ' — ' . $t['equipment_name']) ?></td>
@@ -139,7 +100,7 @@ require __DIR__ . '/includes/header.php';
     <thead><tr><th>Инв. №</th><th>Наименование</th><th>Локация</th></tr></thead>
     <tbody>
     <?php foreach ($repairList as $eq): ?>
-        <tr>
+        <tr data-href="equipment_view.php?id=<?= (int) $eq['id'] ?>">
             <td><?= e($eq['inventory_number']) ?></td>
             <td><a href="equipment_view.php?id=<?= (int) $eq['id'] ?>"><?= e($eq['name']) ?></a></td>
             <td><?= e($eq['location'] ?? '—') ?></td>

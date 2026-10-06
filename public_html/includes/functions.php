@@ -3,6 +3,29 @@
  * Общие вспомогательные функции.
  */
 
+/**
+ * Иконка пункта меню — простой линейный SVG, без внешних библиотек и шрифтов.
+ * Код иконки — не пользовательский ввод, экранирование не нужно.
+ */
+function nav_icon(string $name): string
+{
+    $paths = [
+        'dashboard' => '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9.5 20v-6h5v6"/>',
+        'truck'     => '<rect x="2" y="8" width="12" height="9"/><path d="M14 11h4l4 4v2h-8z"/><circle cx="6" cy="19" r="2"/><circle cx="17" cy="19" r="2"/>',
+        'pin'       => '<path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
+        'tags'      => '<rect x="4" y="4" width="16" height="16" rx="3"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="12" y2="17"/>',
+        'check-sq'  => '<rect x="4" y="4" width="16" height="16" rx="2"/><polyline points="8 12 11 15 16 9"/>',
+        'calendar'  => '<rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/>',
+        'check-o'   => '<circle cx="12" cy="12" r="9"/><polyline points="8 12 11 15 16 9"/>',
+        'chart'     => '<line x1="5" y1="20" x2="5" y2="12"/><line x1="12" y1="20" x2="12" y2="6"/><line x1="19" y1="20" x2="19" y2="15"/><line x1="3" y1="20" x2="21" y2="20"/>',
+        'users'     => '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 3-6 6-6s6 2 6 6"/><circle cx="17" cy="9" r="2.3"/><path d="M15.5 14c2.5 0 5 1.5 5.5 6h-3.5"/>',
+        'gear'      => '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/>',
+    ];
+    $path = $paths[$name] ?? '';
+    return '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+        . 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $path . '</svg>';
+}
+
 /** Безопасный вывод строки в HTML */
 function e(?string $value): string
 {
@@ -428,6 +451,51 @@ function append_daily_report_note(int $userId, string $note): void
     }
 }
 
+/** Доля ставки за день (для расчёта ЗП) — подпись */
+function rate_fraction_label(string $code): string
+{
+    return match ($code) {
+        'half' => '1/2',
+        'third' => '1/3',
+        'quarter' => '1/4',
+        default => 'целая ставка',
+    };
+}
+
+/** Доля ставки за день — числовое значение для сложения в отчёте */
+function rate_fraction_value(string $code): float
+{
+    return match ($code) {
+        'half' => 0.5,
+        'third' => 1 / 3,
+        'quarter' => 0.25,
+        default => 1.0,
+    };
+}
+
+/** Доля ставки — короткий значок для тесной ячейки табеля */
+function rate_fraction_glyph(string $code): string
+{
+    return match ($code) {
+        'half' => '½',
+        'third' => '⅓',
+        'quarter' => '¼',
+        default => '',
+    };
+}
+
+/** Все варианты доли ставки, код => подпись — для select */
+function rate_fraction_options(): array
+{
+    return ['full' => 'Целая ставка', 'half' => '1/2', 'third' => '1/3', 'quarter' => '1/4'];
+}
+
+/** Сумма дней (с учётом доли ставки) без лишних нулей после точки: 0, 10, 0.5, 0.33 */
+function fmt_days(float $n): string
+{
+    return rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.') ?: '0';
+}
+
 /** Человекочитаемый статус проверки ежедневного отчёта */
 function daily_report_review_label(string $status): string
 {
@@ -506,21 +574,34 @@ function user_objects_label(int $userId): string
 /**
  * Переписать закрепление пользователя за объектами.
  * $objectIds — массив id; пустой массив снимает все привязки.
+ *
+ * Трогает только разницу, как и set_object_members() — та же причина:
+ * слепое «удалить всё и вставить заново» стирало бы у слесаря, на
+ * объектах, где его состав не менялся, то, какому механику он подчинён
+ * (user_objects.supervisor_id) — хотя правили-то, например, просто
+ * телефон в этой же форме.
  */
 function set_user_objects(int $userId, array $objectIds): void
 {
     $pdo = db();
-    $del = $pdo->prepare('DELETE FROM user_objects WHERE user_id = ?');
-    $del->execute([$userId]);
+    $objectIds = array_values(array_unique(array_filter(array_map('intval', $objectIds))));
 
-    if (!$objectIds) {
-        return;
+    $existingStmt = $pdo->prepare('SELECT object_id FROM user_objects WHERE user_id = ?');
+    $existingStmt->execute([$userId]);
+    $existing = array_map('intval', $existingStmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $toRemove = array_diff($existing, $objectIds);
+    $toAdd = array_diff($objectIds, $existing);
+
+    if ($toRemove) {
+        $placeholders = implode(',', array_fill(0, count($toRemove), '?'));
+        $pdo->prepare("DELETE FROM user_objects WHERE user_id = ? AND object_id IN ($placeholders)")
+            ->execute(array_merge([$userId], array_values($toRemove)));
     }
 
-    $ins = $pdo->prepare('INSERT IGNORE INTO user_objects (user_id, object_id) VALUES (?,?)');
-    foreach ($objectIds as $objectId) {
-        $objectId = (int) $objectId;
-        if ($objectId > 0) {
+    if ($toAdd) {
+        $ins = $pdo->prepare('INSERT IGNORE INTO user_objects (user_id, object_id) VALUES (?,?)');
+        foreach ($toAdd as $objectId) {
             $ins->execute([$userId, $objectId]);
         }
     }
@@ -532,21 +613,34 @@ function set_user_objects(int $userId, array $objectIds): void
  * set_user_objects() (та переписывает объекты одного человека), эта
  * трогает только строки с данным object_id — закрепление этих же людей
  * за другими объектами не задевается.
+ *
+ * Трогает только разницу (добавляет новых, убирает снятых), а не
+ * «удалить всё и вставить заново» — иначе у уже закреплённых слесарей
+ * стёрлось бы, какому механику они подчинены (user_objects.supervisor_id,
+ * см. set_fitter_supervisor()), просто от сохранения этой же формы без
+ * единой реальной правки состава.
  */
 function set_object_members(int $objectId, array $userIds): void
 {
     $pdo = db();
-    $del = $pdo->prepare('DELETE FROM user_objects WHERE object_id = ?');
-    $del->execute([$objectId]);
+    $userIds = array_values(array_unique(array_filter(array_map('intval', $userIds))));
 
-    if (!$userIds) {
-        return;
+    $existingStmt = $pdo->prepare('SELECT user_id FROM user_objects WHERE object_id = ?');
+    $existingStmt->execute([$objectId]);
+    $existing = array_map('intval', $existingStmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $toRemove = array_diff($existing, $userIds);
+    $toAdd = array_diff($userIds, $existing);
+
+    if ($toRemove) {
+        $placeholders = implode(',', array_fill(0, count($toRemove), '?'));
+        $pdo->prepare("DELETE FROM user_objects WHERE object_id = ? AND user_id IN ($placeholders)")
+            ->execute(array_merge([$objectId], array_values($toRemove)));
     }
 
-    $ins = $pdo->prepare('INSERT IGNORE INTO user_objects (user_id, object_id) VALUES (?,?)');
-    foreach ($userIds as $userId) {
-        $userId = (int) $userId;
-        if ($userId > 0) {
+    if ($toAdd) {
+        $ins = $pdo->prepare('INSERT IGNORE INTO user_objects (user_id, object_id) VALUES (?,?)');
+        foreach ($toAdd as $userId) {
             $ins->execute([$userId, $objectId]);
         }
     }
@@ -572,6 +666,62 @@ function set_object_equipment(int $objectId, array $equipmentIds): void
     $placeholders = implode(',', array_fill(0, count($equipmentIds), '?'));
     $upd = $pdo->prepare("UPDATE equipment SET object_id = ? WHERE id IN ($placeholders)");
     $upd->execute(array_merge([$objectId], $equipmentIds));
+}
+
+/**
+ * Бригады объекта: механики, под каждым — его слесари, и отдельно
+ * слесари без назначенного механика («не распределены»). Для раздела
+ * «Бригады» в табеле (решение владельца 06.10.2026).
+ *
+ * Нужна колонка user_objects.supervisor_id — миграция
+ * archive/db-2026-10-06/migration_fitter_supervisor.sql. Пока её не
+ * применили на хостинге, просто показывает всех слесарей
+ * нераспределёнными, не падая (тот же приём, что у rate_fraction).
+ */
+function object_crew(int $objectId): array
+{
+    $mechanics = users_of_role('mechanic', $objectId);
+    $fitters = users_of_role('fitter', $objectId);
+
+    $supervisorByFitter = [];
+    try {
+        $stmt = db()->prepare('SELECT user_id, supervisor_id FROM user_objects WHERE object_id = ?');
+        $stmt->execute([$objectId]);
+        foreach ($stmt->fetchAll() as $row) {
+            $supervisorByFitter[(int) $row['user_id']] = $row['supervisor_id'] !== null ? (int) $row['supervisor_id'] : null;
+        }
+    } catch (PDOException $ex) {
+        // supervisor_id появляется миграцией — до неё все слесари нераспределены.
+    }
+
+    $crew = [];
+    foreach ($mechanics as $m) {
+        $crew[(int) $m['id']] = [];
+    }
+
+    $unassigned = [];
+    foreach ($fitters as $f) {
+        $supervisorId = $supervisorByFitter[(int) $f['id']] ?? null;
+        if ($supervisorId !== null && array_key_exists($supervisorId, $crew)) {
+            $crew[$supervisorId][] = $f;
+        } else {
+            $unassigned[] = $f;
+        }
+    }
+
+    return ['mechanics' => $mechanics, 'crew' => $crew, 'unassigned' => $unassigned];
+}
+
+/**
+ * Отметить, какому механику подчинён слесарь на этом объекте.
+ * $supervisorId = null снимает назначение — слесарь падает в
+ * «не распределён». Принадлежность объекту и права проверяет вызывающий
+ * код, см. fitter_supervisor_update.php — здесь только само присвоение.
+ */
+function set_fitter_supervisor(int $objectId, int $fitterId, ?int $supervisorId): void
+{
+    $stmt = db()->prepare('UPDATE user_objects SET supervisor_id = ? WHERE object_id = ? AND user_id = ?');
+    $stmt->execute([$supervisorId, $objectId, $fitterId]);
 }
 
 /**

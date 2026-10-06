@@ -16,24 +16,31 @@ $currentPage = basename($_SERVER['SCRIPT_NAME']);
 <?php if ($user): ?>
 <div class="app">
   <aside class="sidebar">
-    <div class="brand"><?= BRAND_PREFIX ?><span><?= BRAND_SUFFIX ?></span></div>
+    <?php
+        $homeHref = match ($user['role']) {
+            'admin' => 'dashboard.php',
+            'manager' => 'equipment.php',
+            default => 'tasks.php',
+        };
+    ?>
+    <a href="<?= e($homeHref) ?>" class="brand" title="На главную">
+        <span class="brand-plate"><img class="brand-logo" src="assets/logo-techno-res.png" alt="<?= e(BRAND_PREFIX . BRAND_SUFFIX) ?>"></span>
+    </a>
     <nav id="mainNav">
         <?php if ($user['role'] === 'admin'): ?>
-            <a href="dashboard.php" class="<?= $currentPage === 'dashboard.php' ? 'active' : '' ?>">Диспетчерская</a>
-            <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php','equipment_edit.php']) ? 'active' : '' ?>">Парк техники</a>
-            <a href="objects.php" class="<?= $currentPage === 'objects.php' ? 'active' : '' ?>">Объекты</a>
-            <a href="statuses.php" class="<?= $currentPage === 'statuses.php' ? 'active' : '' ?>">Статусы</a>
-            <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php','task_create.php','task_edit.php']) ? 'active' : '' ?>">Задачи</a>
-            <a href="timesheet.php" class="<?= $currentPage === 'timesheet.php' ? 'active' : '' ?>">Табель</a>
-            <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>">Проверка отчётов</a>
-            <a href="reports.php" class="<?= $currentPage === 'reports.php' ? 'active' : '' ?>">Отчёты</a>
-            <a href="users.php" class="<?= in_array($currentPage, ['users.php','user_edit.php']) ? 'active' : '' ?>">Сотрудники</a>
+            <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php','task_create.php','task_edit.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Задачи</a>
+            <a href="timesheet.php" class="<?= in_array($currentPage, ['timesheet.php','daily_report_history.php']) ? 'active' : '' ?>"><?= nav_icon('calendar') ?>Табель</a>
+            <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>"><?= nav_icon('check-o') ?>Проверка отчётов</a>
+            <div class="nav-group-label">Управление</div>
+            <a href="objects.php" class="<?= $currentPage === 'objects.php' ? 'active' : '' ?>"><?= nav_icon('pin') ?>Объекты</a>
+            <a href="reports.php" class="<?= $currentPage === 'reports.php' ? 'active' : '' ?>"><?= nav_icon('chart') ?>Отчёты</a>
+            <a href="settings.php" class="<?= in_array($currentPage, ['settings.php','equipment.php','equipment_view.php','equipment_edit.php','users.php','user_edit.php','statuses.php']) ? 'active' : '' ?>"><?= nav_icon('gear') ?>Настройки</a>
         <?php elseif ($user['role'] === 'manager'): ?>
-            <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>">Парк техники</a>
+            <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>"><?= nav_icon('truck') ?>Парк техники</a>
         <?php else: ?>
-            <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php']) ? 'active' : '' ?>">Мои задачи</a>
-            <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>">Мой отчёт</a>
-            <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>">Парк техники</a>
+            <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Мои задачи</a>
+            <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>"><?= nav_icon('calendar') ?>Мой отчёт</a>
+            <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>"><?= nav_icon('truck') ?>Парк техники</a>
         <?php endif; ?>
     </nav>
     <div class="userbox">

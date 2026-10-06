@@ -53,7 +53,10 @@ require __DIR__ . '/includes/header.php';
 </div>
 
 <form method="get" class="filter-bar">
-    <input type="text" name="q" placeholder="Поиск: инв. номер, модель, гос.номер, объект" value="<?= e($search) ?>">
+    <span class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+        <input type="text" name="q" placeholder="Поиск: инв. номер, модель, гос.номер, объект" value="<?= e($search) ?>">
+    </span>
     <select name="status">
         <option value="">Все статусы</option>
         <option value="working" <?= $statusFilter === 'working' ? 'selected' : '' ?>>В работе</option>
@@ -85,7 +88,7 @@ require __DIR__ . '/includes/header.php';
         <tr><td colspan="8" class="empty-cell">Техника не найдена.</td></tr>
     <?php endif; ?>
     <?php foreach ($equipmentList as $eq): ?>
-        <tr>
+        <tr data-href="equipment_view.php?id=<?= (int) $eq['id'] ?>">
             <td><?= e($eq['inventory_number']) ?></td>
             <td><a href="equipment_view.php?id=<?= (int) $eq['id'] ?>"><?= e($eq['name']) ?></a></td>
             <td><?= e($eq['type'] ?? '—') ?></td>

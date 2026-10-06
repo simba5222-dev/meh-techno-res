@@ -9,8 +9,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     csrf_verify();
 
     $name = trim($_POST['name'] ?? '');
-    $code = trim($_POST['code'] ?? '');
-    $notes = trim($_POST['notes'] ?? '');
     $mechanicIds = array_map('intval', $_POST['mechanic_ids'] ?? []);
     $fitterIds = array_map('intval', $_POST['fitter_ids'] ?? []);
     $equipmentIds = array_map('intval', $_POST['equipment_ids'] ?? []);
@@ -22,8 +20,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     if (!$errors) {
         try {
             $pdo = db();
-            $stmt = $pdo->prepare('INSERT INTO objects (name, code, notes) VALUES (?,?,?)');
-            $stmt->execute([$name, $code ?: null, $notes ?: null]);
+            $stmt = $pdo->prepare('INSERT INTO objects (name) VALUES (?)');
+            $stmt->execute([$name]);
             $newObjectId = (int) $pdo->lastInsertId();
 
             set_object_members($newObjectId, array_merge($mechanicIds, $fitterIds));
@@ -45,8 +43,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'updat
 
     $id = (int) ($_POST['object_id'] ?? 0);
     $name = trim($_POST['name'] ?? '');
-    $code = trim($_POST['code'] ?? '');
-    $notes = trim($_POST['notes'] ?? '');
     $mechanicIds = array_map('intval', $_POST['mechanic_ids'] ?? []);
     $fitterIds = array_map('intval', $_POST['fitter_ids'] ?? []);
     $equipmentIds = array_map('intval', $_POST['equipment_ids'] ?? []);
@@ -60,8 +56,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'updat
 
     if (!$errors) {
         try {
-            $stmt = db()->prepare('UPDATE objects SET name=?, code=?, notes=? WHERE id=?');
-            $stmt->execute([$name, $code ?: null, $notes ?: null, $id]);
+            $stmt = db()->prepare('UPDATE objects SET name=? WHERE id=?');
+            $stmt->execute([$name, $id]);
             set_object_members($id, array_merge($mechanicIds, $fitterIds));
             set_object_equipment($id, $equipmentIds);
             flash('success', 'Объект обновлён.');
@@ -161,16 +157,15 @@ require __DIR__ . '/includes/header.php';
 <div class="table-wrap">
 <table class="data-table">
     <thead>
-        <tr><th>Название</th><th>Код</th><th>Механики</th><th>Слесари</th><th>Техника</th><th>Статус</th><th></th></tr>
+        <tr><th>Название</th><th>Механики</th><th>Слесари</th><th>Техника</th><th>Статус</th><th></th></tr>
     </thead>
     <tbody>
     <?php if (!$objects): ?>
-        <tr><td colspan="7" class="empty-cell"><?= $archiveView ? 'В архиве пусто.' : 'Объектов пока нет. Добавьте первый кнопкой выше.' ?></td></tr>
+        <tr><td colspan="6" class="empty-cell"><?= $archiveView ? 'В архиве пусто.' : 'Объектов пока нет. Добавьте первый кнопкой выше.' ?></td></tr>
     <?php endif; ?>
     <?php foreach ($objects as $o): ?>
         <tr data-href="objects.php?edit=<?= (int) $o['id'] ?>">
-            <td><?= e($o['name']) ?><?php if ($o['notes']): ?><br><span class="hint"><?= e($o['notes']) ?></span><?php endif; ?></td>
-            <td><?= e($o['code'] ?? '—') ?></td>
+            <td><?= e($o['name']) ?></td>
             <td>
                 <?php if ($o['mechanics_count'] > 0): ?>
                     <button type="button" class="btn-link" data-open-modal="objPeople<?= (int) $o['id'] ?>"><?= (int) $o['mechanics_count'] ?></button>
@@ -231,41 +226,37 @@ require __DIR__ . '/includes/header.php';
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="update">
         <input type="hidden" name="object_id" value="<?= (int) $editRow['id'] ?>">
-        <div class="form-row">
-            <label>Название *
-                <input type="text" name="name" required maxlength="255" value="<?= e($editRow['name']) ?>">
-            </label>
-            <label>Код <span class="hint">(необязательно)</span>
-                <input type="text" name="code" maxlength="50" value="<?= e($editRow['code'] ?? '') ?>">
-            </label>
-        </div>
-        <label>Примечание
-            <textarea name="notes" rows="2"><?= e($editRow['notes'] ?? '') ?></textarea>
+        <label>Название *
+            <input type="text" name="name" required maxlength="255" value="<?= e($editRow['name']) ?>">
         </label>
         <div class="form-row">
-            <label>Механики
-                <select name="mechanic_ids[]" multiple size="6">
+            <div>
+                <label>Механики</label>
+                <div class="people-checklist">
                     <?php foreach ($allMechanics as $m): ?>
-                        <option value="<?= (int) $m['id'] ?>" <?= in_array((int) $m['id'], $editMechanicIds, true) ? 'selected' : '' ?>><?= e($m['full_name']) ?></option>
+                        <label class="checkbox-label"><input type="checkbox" name="mechanic_ids[]" value="<?= (int) $m['id'] ?>" <?= in_array((int) $m['id'], $editMechanicIds, true) ? 'checked' : '' ?>> <?= e($m['full_name']) ?></label>
                     <?php endforeach; ?>
-                </select>
-            </label>
-            <label>Слесари
-                <select name="fitter_ids[]" multiple size="6">
+                </div>
+            </div>
+            <div>
+                <label>Слесари</label>
+                <div class="people-checklist">
                     <?php foreach ($allFitters as $f): ?>
-                        <option value="<?= (int) $f['id'] ?>" <?= in_array((int) $f['id'], $editFitterIds, true) ? 'selected' : '' ?>><?= e($f['full_name']) ?></option>
+                        <label class="checkbox-label"><input type="checkbox" name="fitter_ids[]" value="<?= (int) $f['id'] ?>" <?= in_array((int) $f['id'], $editFitterIds, true) ? 'checked' : '' ?>> <?= e($f['full_name']) ?></label>
                     <?php endforeach; ?>
-                </select>
-            </label>
+                </div>
+            </div>
         </div>
-        <label>Техника
-            <select name="equipment_ids[]" multiple size="6">
-                <?php foreach ($allEquipment as $eq): ?>
-                    <option value="<?= (int) $eq['id'] ?>" <?= in_array((int) $eq['id'], $editEquipmentIds, true) ? 'selected' : '' ?>><?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?><?= (!in_array((int) $eq['id'], $editEquipmentIds, true) && $eq['object_name']) ? ' (сейчас: ' . e($eq['object_name']) . ')' : '' ?></option>
-                <?php endforeach; ?>
-            </select>
-            <span class="hint">Снятая отсюда техника становится свободной. Выбранная с другого объекта — переедет сюда.</span>
-        </label>
+        <label>Техника</label>
+        <div class="people-checklist">
+            <?php foreach ($allEquipment as $eq): ?>
+                <label class="checkbox-label">
+                    <input type="checkbox" name="equipment_ids[]" value="<?= (int) $eq['id'] ?>" <?= in_array((int) $eq['id'], $editEquipmentIds, true) ? 'checked' : '' ?>>
+                    <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?><?= (!in_array((int) $eq['id'], $editEquipmentIds, true) && $eq['object_name']) ? ' (сейчас: ' . e($eq['object_name']) . ')' : '' ?>
+                </label>
+            <?php endforeach; ?>
+        </div>
+        <span class="hint">Снятая отсюда техника становится свободной. Выбранная с другого объекта — переедет сюда.</span>
         <button type="submit" class="btn btn-primary">Сохранить</button>
         <a href="objects.php" class="btn-link">Отмена</a>
     </form>
@@ -276,41 +267,37 @@ require __DIR__ . '/includes/header.php';
     <form method="post">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="create">
-        <div class="form-row">
-            <label>Название *
-                <input type="text" name="name" required maxlength="255" placeholder="напр. Участок №1">
-            </label>
-            <label>Код <span class="hint">(необязательно)</span>
-                <input type="text" name="code" maxlength="50">
-            </label>
-        </div>
-        <label>Примечание
-            <textarea name="notes" rows="2"></textarea>
+        <label>Название *
+            <input type="text" name="name" required maxlength="255" placeholder="напр. Участок №1">
         </label>
         <div class="form-row">
-            <label>Выбрать механика
-                <select name="mechanic_ids[]" multiple size="6">
+            <div>
+                <label>Механики</label>
+                <div class="people-checklist">
                     <?php foreach ($allMechanics as $m): ?>
-                        <option value="<?= (int) $m['id'] ?>"><?= e($m['full_name']) ?></option>
+                        <label class="checkbox-label"><input type="checkbox" name="mechanic_ids[]" value="<?= (int) $m['id'] ?>"> <?= e($m['full_name']) ?></label>
                     <?php endforeach; ?>
-                </select>
-            </label>
-            <label>Выбрать слесаря
-                <select name="fitter_ids[]" multiple size="6">
+                </div>
+            </div>
+            <div>
+                <label>Слесари</label>
+                <div class="people-checklist">
                     <?php foreach ($allFitters as $f): ?>
-                        <option value="<?= (int) $f['id'] ?>"><?= e($f['full_name']) ?></option>
+                        <label class="checkbox-label"><input type="checkbox" name="fitter_ids[]" value="<?= (int) $f['id'] ?>"> <?= e($f['full_name']) ?></label>
                     <?php endforeach; ?>
-                </select>
-            </label>
+                </div>
+            </div>
         </div>
-        <label>Добавить технику
-            <select name="equipment_ids[]" multiple size="6">
-                <?php foreach ($allEquipment as $eq): ?>
-                    <option value="<?= (int) $eq['id'] ?>"><?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?><?= $eq['object_name'] ? ' (сейчас: ' . e($eq['object_name']) . ')' : '' ?></option>
-                <?php endforeach; ?>
-            </select>
-            <span class="hint">Выбранная техника переедет на этот объект.</span>
-        </label>
+        <label>Техника</label>
+        <div class="people-checklist">
+            <?php foreach ($allEquipment as $eq): ?>
+                <label class="checkbox-label">
+                    <input type="checkbox" name="equipment_ids[]" value="<?= (int) $eq['id'] ?>">
+                    <?= e($eq['inventory_number'] . ' — ' . $eq['name']) ?><?= $eq['object_name'] ? ' (сейчас: ' . e($eq['object_name']) . ')' : '' ?>
+                </label>
+            <?php endforeach; ?>
+        </div>
+        <span class="hint">Выбранная техника переедет на этот объект.</span>
         <button type="submit" class="btn btn-primary">Добавить объект</button>
         <button type="button" class="btn" data-close-modal>Отмена</button>
     </form>

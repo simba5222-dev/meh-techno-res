@@ -119,14 +119,40 @@ require __DIR__ . '/includes/header.php';
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
-            <form method="post" action="max_report_review.php" class="inline-form-row">
-                <?= csrf_field() ?>
-                <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
-                <input type="text" name="comment" placeholder="Комментарий (нужен при «не принято»/«частично»)" style="flex:1;min-width:220px;">
-                <button type="submit" name="verdict" value="approved" class="btn btn-success">Принято</button>
-                <button type="submit" name="verdict" value="partial" class="btn btn-warn">Частично</button>
-                <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
-            </form>
+            <?php if (is_admin()): ?>
+                <form method="post" action="max_report_review.php" class="review-form">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+                    <input type="hidden" name="verdict" value="">
+                    <input type="hidden" name="rate_fraction" value="">
+                    <div class="inline-form-row review-step-main">
+                        <input type="text" name="comment" placeholder="Комментарий (нужен при «не принято»/«частично»)" style="flex:1;min-width:220px;">
+                        <button type="button" class="btn btn-success" data-verdict="approved">Принято</button>
+                        <button type="button" class="btn btn-warn" data-verdict="partial">Частично</button>
+                        <button type="button" class="btn btn-danger" data-verdict="rejected">Не принято</button>
+                    </div>
+                    <div class="review-step-rate" hidden>
+                        <label>Доля ставки за день
+                            <select class="rate-select">
+                                <?php foreach (rate_fraction_options() as $code => $label): ?>
+                                    <option value="<?= e($code) ?>"><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <button type="button" class="btn btn-primary" data-rate-confirm>Подтвердить</button>
+                        <button type="button" class="btn" data-rate-cancel>Назад</button>
+                    </div>
+                </form>
+            <?php else: ?>
+                <form method="post" action="max_report_review.php" class="inline-form-row">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+                    <input type="text" name="comment" placeholder="Комментарий (нужен при «не принято»/«частично»)" style="flex:1;min-width:220px;">
+                    <button type="submit" name="verdict" value="approved" class="btn btn-success">Принято</button>
+                    <button type="submit" name="verdict" value="partial" class="btn btn-warn">Частично</button>
+                    <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
+                </form>
+            <?php endif; ?>
         </div>
     <?php endforeach; ?>
     </div>
@@ -142,14 +168,40 @@ require __DIR__ . '/includes/header.php';
                 <span class="hint"><?= e(role_label($r['author_role'])) ?> · <?= fmt_date($r['report_date']) ?></span>
             </div>
             <p class="report-summary-cell"><?= nl2br(e($r['summary'])) ?></p>
-            <form method="post" action="daily_report_review.php" class="inline-form-row">
-                <?= csrf_field() ?>
-                <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
-                <input type="text" name="comment" placeholder="Комментарий (нужен при «не принято»/«частично»)" style="flex:1;min-width:220px;">
-                <button type="submit" name="verdict" value="approved" class="btn btn-success">Принято</button>
-                <button type="submit" name="verdict" value="partial" class="btn btn-warn">Частично</button>
-                <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
-            </form>
+            <?php if (is_admin()): ?>
+                <form method="post" action="daily_report_review.php" class="review-form">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+                    <input type="hidden" name="verdict" value="">
+                    <input type="hidden" name="rate_fraction" value="">
+                    <div class="inline-form-row review-step-main">
+                        <input type="text" name="comment" placeholder="Комментарий (нужен при «не принято»/«частично»)" style="flex:1;min-width:220px;">
+                        <button type="button" class="btn btn-success" data-verdict="approved">Принято</button>
+                        <button type="button" class="btn btn-warn" data-verdict="partial">Частично</button>
+                        <button type="button" class="btn btn-danger" data-verdict="rejected">Не принято</button>
+                    </div>
+                    <div class="review-step-rate" hidden>
+                        <label>Доля ставки за день
+                            <select class="rate-select">
+                                <?php foreach (rate_fraction_options() as $code => $label): ?>
+                                    <option value="<?= e($code) ?>"><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <button type="button" class="btn btn-primary" data-rate-confirm>Подтвердить</button>
+                        <button type="button" class="btn" data-rate-cancel>Назад</button>
+                    </div>
+                </form>
+            <?php else: ?>
+                <form method="post" action="daily_report_review.php" class="inline-form-row">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+                    <input type="text" name="comment" placeholder="Комментарий (нужен при «не принято»/«частично»)" style="flex:1;min-width:220px;">
+                    <button type="submit" name="verdict" value="approved" class="btn btn-success">Принято</button>
+                    <button type="submit" name="verdict" value="partial" class="btn btn-warn">Частично</button>
+                    <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
+                </form>
+            <?php endif; ?>
         </div>
     <?php endforeach; ?>
     </div>

@@ -13,11 +13,29 @@ if (!in_array($user['role'], ['admin', 'mechanic'], true)) {
     die('Доступ запрещён.');
 }
 
-$targetUserId = (int) ($_GET['user_id'] ?? 0);
-$date = (string) ($_GET['date'] ?? '');
+$targetUserId = (int) ($_GET['user_id'] ?? (int) ($_POST['user_id'] ?? 0));
+$date = (string) ($_GET['date'] ?? (string) ($_POST['date'] ?? ''));
 if (!$targetUserId || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
     flash('error', 'Некорректный запрос.');
     redirect('timesheet.php');
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'set_rate' && is_admin()) {
+    csrf_verify();
+    $rateCode = $_POST['rate_fraction'] ?? 'full';
+    if (!array_key_exists($rateCode, rate_fraction_options())) {
+        $rateCode = 'full';
+    }
+    try {
+        $upd = db()->prepare('UPDATE daily_reports SET rate_fraction = ? WHERE user_id = ? AND report_date = ?');
+        $upd->execute([$rateCode, $targetUserId, $date]);
+        flash('success', 'Доля ставки сохранена.');
+    } catch (PDOException $ex) {
+        // Столбец rate_fraction появляется миграцией archive/db-2026-10-05/ —
+        // пока она не применена на хостинге, сохраняем без падения страницы.
+        flash('error', 'Не удалось сохранить: в базе ещё нет поля «доля ставки» (нужна миграция БД).');
+    }
+    redirect('daily_report_view.php?user_id=' . $targetUserId . '&date=' . $date);
 }
 
 $targetStmt = db()->prepare('SELECT * FROM users WHERE id = ?');
@@ -42,6 +60,14 @@ $isOwn = $targetUserId === (int) $user['id'];
 $backUrl = 'timesheet.php?year=' . (int) substr($date, 0, 4) . '&month=' . (int) substr($date, 5, 2);
 $returnParam = 'daily_report_view.php?user_id=' . $targetUserId . '&date=' . $date;
 
+// Доля ставки — одна на весь день (daily_reports.rate_fraction), а не на
+// каждое проверяемое сообщение. Если за день несколько сообщений из MAX,
+// спрашивать её при подтверждении каждого — путать одно и то же вопросом
+// по два-три раза подряд. Показываем выбор ровно в первой форме проверки
+// на странице (общий отчёт, если ждёт проверки, иначе первое сообщение);
+// остальные подтверждаются без него.
+$rateAskedOnce = false;
+
 require __DIR__ . '/includes/header.php';
 ?>
 <div class="page-head">
@@ -49,77 +75,129 @@ require __DIR__ . '/includes/header.php';
     <a href="<?= e($backUrl) ?>" class="btn-link">← Назад к табелю</a>
 </div>
 
-<?php if ($dayRecord): ?>
 <div class="form-card">
     <div class="mechanic-card-head">
         <strong>Присутствие</strong>
-        <span class="badge <?= $dayRecord['is_present'] ? 'badge-verified' : 'badge-rejected' ?>">
-            <?= $dayRecord['is_present'] ? 'Был на работе' : 'Не был' ?>
+        <span class="badge <?= ($dayRecord && $dayRecord['is_present']) ? 'badge-verified' : 'badge-rejected' ?>">
+            <?= ($dayRecord && $dayRecord['is_present']) ? 'Был на работе' : 'Не был' ?>
         </span>
     </div>
-    <?php if ($dayRecord['summary']): ?>
-        <p class="report-summary-cell"><?= nl2br(e($dayRecord['summary'])) ?></p>
-        <p>
-            <span class="badge <?= daily_report_review_class($dayRecord['review_status'] ?? 'pending') ?>">
-                <?= e(daily_report_review_label($dayRecord['review_status'] ?? 'pending')) ?>
-            </span>
-        </p>
-        <?php if (!empty($dayRecord['review_comment'])): ?>
-            <p class="hint">Комментарий: <?= nl2br(e($dayRecord['review_comment'])) ?></p>
-        <?php endif; ?>
-        <?php if (!$isOwn && ($dayRecord['review_status'] ?? 'pending') === 'pending'): ?>
-            <form method="post" action="daily_report_review.php" class="inline-form-row">
-                <?= csrf_field() ?>
-                <input type="hidden" name="report_id" value="<?= (int) $dayRecord['id'] ?>">
-                <input type="hidden" name="return_to" value="<?= e($returnParam) ?>">
-                <input type="text" name="comment" placeholder="Комментарий" style="flex:1;min-width:220px;">
-                <button type="submit" name="verdict" value="approved" class="btn btn-success">Принято</button>
-                <button type="submit" name="verdict" value="partial" class="btn btn-warn">Частично</button>
-                <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
-            </form>
-        <?php endif; ?>
-    <?php endif; ?>
-</div>
-<?php endif; ?>
 
-<h2>Сообщения из чата MAX за этот день<?= $messages ? ' <span class="count-pill">' . count($messages) . '</span>' : '' ?></h2>
-<?php if (!$messages): ?>
-    <p class="empty-cell">Сообщений из чата за этот день нет.</p>
-<?php else: ?>
-    <?php foreach ($messages as $m): $files = max_report_files((int) $m['id']); ?>
-        <div class="form-card">
-            <div class="mechanic-card-head">
-                <span class="hint"><?= fmt_datetime($m['created_at']) ?></span>
-                <span class="badge <?= daily_report_review_class($m['review_status']) ?>"><?= e(daily_report_review_label($m['review_status'])) ?></span>
-            </div>
-            <p class="report-summary-cell"><?= nl2br(e($m['text'])) ?></p>
-            <?php if ($files): ?>
-                <div class="report-attachments">
-                    <?php foreach ($files as $f): ?>
-                        <?php if ($f['file_type'] === 'image'): ?>
-                            <a href="<?= e($f['file_path']) ?>" target="_blank"><img src="<?= e($f['file_path']) ?>" alt="" class="report-thumb"></a>
-                        <?php else: ?>
-                            <a href="<?= e($f['file_path']) ?>" target="_blank">🎬 видео</a>
-                        <?php endif; ?>
-                    <?php endforeach; ?>
-                </div>
+    <?php if ($dayRecord && is_admin() && $dayRecord['is_present']): ?>
+        <div class="rate-display">
+            Доля ставки за день: <b><?= e(rate_fraction_label($dayRecord['rate_fraction'] ?? 'full')) ?></b>
+            <button type="button" class="btn-link" data-toggle="rateEditor">изменить</button>
+        </div>
+        <form method="post" id="rateEditor" class="inline-form-row rate-editor" hidden>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="set_rate">
+            <input type="hidden" name="user_id" value="<?= (int) $targetUserId ?>">
+            <input type="hidden" name="date" value="<?= e($date) ?>">
+            <select name="rate_fraction" onchange="this.form.submit()">
+                <?php foreach (rate_fraction_options() as $code => $label): ?>
+                    <option value="<?= e($code) ?>" <?= ($dayRecord['rate_fraction'] ?? 'full') === $code ? 'selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </form>
+    <?php endif; ?>
+
+    <?php if ($dayRecord && $dayRecord['summary']): ?>
+        <div class="review-block">
+            <p class="report-summary-cell"><?= nl2br(e($dayRecord['summary'])) ?></p>
+            <p>
+                <span class="badge <?= daily_report_review_class($dayRecord['review_status'] ?? 'pending') ?>">
+                    <?= e(daily_report_review_label($dayRecord['review_status'] ?? 'pending')) ?>
+                </span>
+            </p>
+            <?php if (!empty($dayRecord['review_comment'])): ?>
+                <p class="hint">Комментарий: <?= nl2br(e($dayRecord['review_comment'])) ?></p>
             <?php endif; ?>
-            <?php if ($m['review_comment']): ?>
-                <p class="hint">Комментарий: <?= nl2br(e($m['review_comment'])) ?></p>
-            <?php endif; ?>
-            <?php if (!$isOwn): ?>
-                <form method="post" action="max_report_review.php" class="inline-form-row">
+            <?php if (!$isOwn && ($dayRecord['review_status'] ?? 'pending') === 'pending'): ?>
+                <form method="post" action="daily_report_review.php" class="review-form">
                     <?= csrf_field() ?>
-                    <input type="hidden" name="report_id" value="<?= (int) $m['id'] ?>">
+                    <input type="hidden" name="report_id" value="<?= (int) $dayRecord['id'] ?>">
                     <input type="hidden" name="return_to" value="<?= e($returnParam) ?>">
-                    <input type="text" name="comment" placeholder="Комментарий" value="<?= e($m['review_comment'] ?? '') ?>" style="flex:1;min-width:220px;">
-                    <button type="submit" name="verdict" value="approved" class="btn btn-success">Принято</button>
-                    <button type="submit" name="verdict" value="partial" class="btn btn-warn">Частично</button>
-                    <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
+                    <input type="hidden" name="verdict" value="">
+                    <input type="hidden" name="rate_fraction" value="">
+                    <div class="inline-form-row review-step-main">
+                        <input type="text" name="comment" placeholder="Комментарий" style="flex:1;min-width:220px;">
+                        <button type="button" class="btn btn-success" data-verdict="approved">Принято</button>
+                        <button type="button" class="btn btn-warn" data-verdict="partial">Частично</button>
+                        <button type="button" class="btn btn-danger" data-verdict="rejected">Не принято</button>
+                    </div>
+                    <?php if (!$rateAskedOnce): $rateAskedOnce = true; ?>
+                    <div class="review-step-rate" hidden>
+                        <label>Доля ставки за день
+                            <select class="rate-select">
+                                <?php foreach (rate_fraction_options() as $code => $label): ?>
+                                    <option value="<?= e($code) ?>"><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <button type="button" class="btn btn-primary" data-rate-confirm>Подтвердить</button>
+                        <button type="button" class="btn" data-rate-cancel>Назад</button>
+                    </div>
+                    <?php endif; ?>
                 </form>
             <?php endif; ?>
         </div>
-    <?php endforeach; ?>
-<?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($messages): ?>
+        <?php foreach ($messages as $m): $files = max_report_files((int) $m['id']); ?>
+            <div class="review-block">
+                <div class="mechanic-card-head">
+                    <span class="hint">Сообщение из MAX, <?= fmt_datetime($m['created_at']) ?></span>
+                    <span class="badge <?= daily_report_review_class($m['review_status']) ?>"><?= e(daily_report_review_label($m['review_status'])) ?></span>
+                </div>
+                <p class="report-summary-cell"><?= nl2br(e($m['text'])) ?></p>
+                <?php if ($files): ?>
+                    <div class="report-attachments">
+                        <?php foreach ($files as $f): ?>
+                            <?php if ($f['file_type'] === 'image'): ?>
+                                <a href="<?= e($f['file_path']) ?>" target="_blank"><img src="<?= e($f['file_path']) ?>" alt="" class="report-thumb"></a>
+                            <?php else: ?>
+                                <a href="<?= e($f['file_path']) ?>" target="_blank">🎬 видео</a>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($m['review_comment']): ?>
+                    <p class="hint">Комментарий: <?= nl2br(e($m['review_comment'])) ?></p>
+                <?php endif; ?>
+                <?php if (!$isOwn): ?>
+                    <form method="post" action="max_report_review.php" class="review-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="report_id" value="<?= (int) $m['id'] ?>">
+                        <input type="hidden" name="return_to" value="<?= e($returnParam) ?>">
+                        <input type="hidden" name="verdict" value="">
+                        <input type="hidden" name="rate_fraction" value="">
+                        <div class="inline-form-row review-step-main">
+                            <input type="text" name="comment" placeholder="Комментарий" value="<?= e($m['review_comment'] ?? '') ?>" style="flex:1;min-width:220px;">
+                            <button type="button" class="btn btn-success" data-verdict="approved">Принято</button>
+                            <button type="button" class="btn btn-warn" data-verdict="partial">Частично</button>
+                            <button type="button" class="btn btn-danger" data-verdict="rejected">Не принято</button>
+                        </div>
+                        <?php if (!$rateAskedOnce): $rateAskedOnce = true; ?>
+                        <div class="review-step-rate" hidden>
+                            <label>Доля ставки за день
+                                <select class="rate-select">
+                                    <?php foreach (rate_fraction_options() as $code => $label): ?>
+                                        <option value="<?= e($code) ?>"><?= e($label) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <button type="button" class="btn btn-primary" data-rate-confirm>Подтвердить</button>
+                            <button type="button" class="btn" data-rate-cancel>Назад</button>
+                        </div>
+                        <?php endif; ?>
+                    </form>
+                <?php endif; ?>
+            </div>
+        <?php endforeach; ?>
+    <?php elseif (!$dayRecord || !$dayRecord['summary']): ?>
+        <p class="empty-cell">За этот день ничего не отмечено: ни своего отчёта, ни сообщений из MAX.</p>
+    <?php endif; ?>
+</div>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>

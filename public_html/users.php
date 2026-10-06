@@ -122,7 +122,7 @@ require __DIR__ . '/includes/header.php';
         <tr><td colspan="7">Записей пока нет.</td></tr>
     <?php endif; ?>
     <?php foreach ($users as $u): ?>
-        <tr>
+        <tr data-href="user_edit.php?id=<?= (int) $u['id'] ?>">
             <td><?= e($u['full_name']) ?></td>
             <?php if ($tab === 'staff'): ?><td><?= e($u['username'] ?? '—') ?></td><?php endif; ?>
             <td><?= e(role_label($u['role'])) ?></td>

@@ -32,6 +32,7 @@ csrf_verify();
 $reportId = (int) ($_POST['report_id'] ?? 0);
 $verdict = (string) ($_POST['verdict'] ?? '');
 $comment = trim((string) ($_POST['comment'] ?? ''));
+$rateFraction = (string) ($_POST['rate_fraction'] ?? '');
 
 $allowedVerdicts = ['approved', 'rejected', 'partial'];
 if (!$reportId || !in_array($verdict, $allowedVerdicts, true)) {
@@ -56,12 +57,31 @@ if ((int) $report['user_id'] === (int) $user['id']) {
     redirect($returnTo);
 }
 
-$upd = db()->prepare(
-    'UPDATE daily_reports
-        SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW()
-      WHERE id = ?'
-);
-$upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
+// Доля ставки выбирается в той же форме, что и вердикт «Принято»/«Частично»
+// (решение владельца 05.10.2026) — пишем вместе с проверкой, если поле прислано.
+if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateFraction, rate_fraction_options())) {
+    try {
+        $upd = db()->prepare(
+            'UPDATE daily_reports
+                SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW(), rate_fraction = ?
+              WHERE id = ?'
+        );
+        $upd->execute([$verdict, $comment ?: null, $user['id'], $rateFraction, $reportId]);
+    } catch (PDOException $ex) {
+        // rate_fraction появляется миграцией archive/db-2026-10-05/ — без неё пишем без доли.
+        $upd = db()->prepare(
+            'UPDATE daily_reports SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?'
+        );
+        $upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
+    }
+} else {
+    $upd = db()->prepare(
+        'UPDATE daily_reports
+            SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW()
+          WHERE id = ?'
+    );
+    $upd->execute([$verdict, $comment ?: null, $user['id'], $reportId]);
+}
 
 $notified = false;
 if (!empty($report['max_chat_id']) && !empty($report['max_message_id'])) {
