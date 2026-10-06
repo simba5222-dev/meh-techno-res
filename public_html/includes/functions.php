@@ -527,6 +527,54 @@ function set_user_objects(int $userId, array $objectIds): void
 }
 
 /**
+ * Переписать состав людей на объекте — механиков и слесарей разом.
+ * $userIds — массив id; пустой массив снимает всех. В отличие от
+ * set_user_objects() (та переписывает объекты одного человека), эта
+ * трогает только строки с данным object_id — закрепление этих же людей
+ * за другими объектами не задевается.
+ */
+function set_object_members(int $objectId, array $userIds): void
+{
+    $pdo = db();
+    $del = $pdo->prepare('DELETE FROM user_objects WHERE object_id = ?');
+    $del->execute([$objectId]);
+
+    if (!$userIds) {
+        return;
+    }
+
+    $ins = $pdo->prepare('INSERT IGNORE INTO user_objects (user_id, object_id) VALUES (?,?)');
+    foreach ($userIds as $userId) {
+        $userId = (int) $userId;
+        if ($userId > 0) {
+            $ins->execute([$userId, $objectId]);
+        }
+    }
+}
+
+/**
+ * Переписать технику на объекте. Снятая техника не удаляется и не
+ * архивируется — просто теряет привязку (object_id = NULL), как и раньше
+ * у «свободной» техники. Техника, добавленная здесь, переезжает на этот
+ * объект с любого другого, где она значилась.
+ */
+function set_object_equipment(int $objectId, array $equipmentIds): void
+{
+    $pdo = db();
+    $clear = $pdo->prepare('UPDATE equipment SET object_id = NULL WHERE object_id = ?');
+    $clear->execute([$objectId]);
+
+    $equipmentIds = array_values(array_filter(array_map('intval', $equipmentIds)));
+    if (!$equipmentIds) {
+        return;
+    }
+
+    $placeholders = implode(',', array_fill(0, count($equipmentIds), '?'));
+    $upd = $pdo->prepare("UPDATE equipment SET object_id = ? WHERE id IN ($placeholders)");
+    $upd->execute(array_merge([$objectId], $equipmentIds));
+}
+
+/**
  * Активные пользователи заданной роли, закреплённые за объектом.
  * Если $objectId не указан — все активные пользователи этой роли.
  */
