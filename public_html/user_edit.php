@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
+require __DIR__ . '/includes/max_client.php';
 $admin = require_admin();
 
 $id = (int) ($_GET['id'] ?? 0);
@@ -47,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
     $fullName = trim($_POST['full_name'] ?? '');
     $phone = trim($_POST['phone'] ?? '');
     $role = $_POST['role'] ?? $target['role'];
+    $username = trim($_POST['username'] ?? '');
     $newPassword = (string) ($_POST['new_password'] ?? '');
     $selectedObjects = array_map('intval', (array) ($_POST['object_ids'] ?? []));
 
@@ -59,11 +61,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
     }
 
     // Перевод в слесари снимает доступ на сайт; обратный перевод его возвращает,
-    // но войти получится только после установки пароля.
+    // но войти получится только после установки логина и пароля.
     $canLogin = $role !== 'fitter' ? 1 : 0;
 
-    if ($role === 'fitter' && $newPassword !== '') {
-        $errors[] = 'Слесарю пароль не нужен — у него нет доступа на сайт.';
+    if ($role === 'fitter' && ($newPassword !== '' || $username !== '')) {
+        $errors[] = 'Слесарю логин и пароль не нужны — у него нет доступа на сайт.';
+    }
+
+    // Баг 08.10.2026: логин в форме был disabled и ничего не сохранял.
+    // Слесарь, заведённый ботом через «Регистрация», приходит с
+    // username/password_hash = NULL — при переводе в механики одной смены
+    // роли can_login становился 1, а логина как не было, так и не появлялось,
+    // войти было физически нечем.
+    $hadCredentials = !empty($target['username']) && !empty($target['password_hash']);
+    if ($role !== 'fitter' && !$errors) {
+        if ($username === '') {
+            $errors[] = 'Укажите логин — доступа на сайт без него не бывает.';
+        } else {
+            $dupStmt = db()->prepare('SELECT id FROM users WHERE username = ? AND id != ?');
+            $dupStmt->execute([$username, $id]);
+            if ($dupStmt->fetch()) {
+                $errors[] = 'Этот логин уже занят другим сотрудником.';
+            }
+        }
+        if (!$hadCredentials && $newPassword === '') {
+            $errors[] = 'У сотрудника ещё нет пароля — для первого доступа укажите его.';
+        }
     }
 
     if (!$errors) {
@@ -75,11 +98,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
                 $stmt = $pdo->prepare('UPDATE users SET full_name=?, phone=?, role=?, can_login=0, username=NULL, password_hash=NULL WHERE id=?');
                 $stmt->execute([$fullName, $phone ?: null, $role, $id]);
             } elseif ($newPassword !== '') {
-                $stmt = $pdo->prepare('UPDATE users SET full_name=?, phone=?, role=?, can_login=?, password_hash=? WHERE id=?');
-                $stmt->execute([$fullName, $phone ?: null, $role, $canLogin, password_hash($newPassword, PASSWORD_DEFAULT), $id]);
+                $stmt = $pdo->prepare('UPDATE users SET full_name=?, phone=?, role=?, can_login=?, username=?, password_hash=? WHERE id=?');
+                $stmt->execute([$fullName, $phone ?: null, $role, $canLogin, $username, password_hash($newPassword, PASSWORD_DEFAULT), $id]);
             } else {
-                $stmt = $pdo->prepare('UPDATE users SET full_name=?, phone=?, role=?, can_login=? WHERE id=?');
-                $stmt->execute([$fullName, $phone ?: null, $role, $canLogin, $id]);
+                $stmt = $pdo->prepare('UPDATE users SET full_name=?, phone=?, role=?, can_login=?, username=? WHERE id=?');
+                $stmt->execute([$fullName, $phone ?: null, $role, $canLogin, $username, $id]);
             }
 
             if (in_array($role, ['mechanic', 'fitter'], true)) {
@@ -89,7 +112,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
             }
 
             $pdo->commit();
-            flash('success', 'Данные сотрудника обновлены.');
+
+            // Отправляем новый пароль в MAX, только когда он реально новый —
+            // хеш назад в пароль не превратить, присылать нечего, если
+            // менялся только логин. Платформа может принять запрос и не
+            // доставить сообщение (см. max_send_to_user) — поэтому пароль
+            // ещё и показывается на экране, не только уходит в MAX.
+            $maxNotified = null;
+            if ($role !== 'fitter' && $newPassword !== '') {
+                $linkedAccounts = user_max_accounts($id);
+                if ($linkedAccounts) {
+                    $credText = "Доступ на сайт «" . APP_NAME . "»\nЛогин: $username\nПароль: $newPassword\nВход: http://meh.techno-res.ru/login.php";
+                    $maxNotified = false;
+                    foreach ($linkedAccounts as $acc) {
+                        if (max_send_to_user((string) $acc['max_user_id'], $credText)) {
+                            $maxNotified = true;
+                        }
+                    }
+                }
+            }
+
+            $successMsg = 'Данные сотрудника обновлены.';
+            if ($newPassword !== '' && $role !== 'fitter') {
+                $successMsg .= " Логин: $username, пароль: $newPassword.";
+                if ($maxNotified === true) {
+                    $successMsg .= ' Отправлено в MAX — но платформа не подтверждает доставку, проверьте у сотрудника.';
+                } elseif ($maxNotified === false) {
+                    $successMsg .= ' В MAX отправить не вышло — передайте логин и пароль сами.';
+                } else {
+                    $successMsg .= ' MAX ID не привязан — передайте логин и пароль сами.';
+                }
+            }
+            flash('success', $successMsg);
             redirect('users.php' . ($role === 'fitter' ? '?tab=fitters' : ''));
         } catch (PDOException $ex) {
             $pdo->rollBack();
@@ -100,6 +154,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
     $target['full_name'] = $fullName;
     $target['phone'] = $phone;
     $target['role'] = $role;
+    $target['username'] = $username;
 }
 
 $isSelf = (int) $target['id'] === (int) $admin['id'];
@@ -122,8 +177,8 @@ require __DIR__ . '/includes/header.php';
         <label>ФИО *
             <input type="text" name="full_name" required value="<?= e($target['full_name']) ?>">
         </label>
-        <label>Логин
-            <input type="text" value="<?= e($target['username'] ?? '— нет доступа на сайт —') ?>" disabled>
+        <label id="usernameField">Логин
+            <input type="text" name="username" value="<?= e($target['username'] ?? '') ?>" placeholder="логин для входа">
         </label>
     </div>
     <div class="form-row">
@@ -224,15 +279,18 @@ require __DIR__ . '/includes/header.php';
 (function () {
     var roleSelect = document.getElementById('roleSelect');
     var passwordField = document.getElementById('passwordField');
+    var usernameField = document.getElementById('usernameField');
     var objectFields = document.getElementById('objectFields');
     if (!roleSelect) { return; }
 
     function sync() {
         var role = roleSelect.value;
         passwordField.style.display = (role === 'fitter') ? 'none' : '';
+        usernameField.style.display = (role === 'fitter') ? 'none' : '';
         objectFields.style.display = (role === 'mechanic' || role === 'fitter') ? '' : 'none';
         if (role === 'fitter') {
             passwordField.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+            usernameField.querySelectorAll('input').forEach(function (i) { i.value = ''; });
         }
     }
 

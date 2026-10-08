@@ -36,6 +36,27 @@ function max_send_reply(string $chatId, string $text, ?string $replyToMessageId 
     return false;
 }
 
+/**
+ * Личное сообщение пользователю MAX (не в чат, а напрямую по max_user_id).
+ *
+ * ВАЖНО (см. /home/claude/max/ЗАМЕТКИ.md, проверено 06.10.2026 вживую):
+ * платформа отвечает 200 и выглядит как успех, даже если человек никогда
+ * сам не открывал личный диалог с ботом — сообщение в этом случае тихо не
+ * доставляется, без кода ошибки. Эта функция не может отличить один случай
+ * от другого, поэтому её успешный `true` значит «платформа приняла запрос»,
+ * а не «сотрудник получил сообщение». Решение владельца 08.10.2026 —
+ * логин/пароль всё равно показываются на экране, а не только отправляются.
+ */
+function max_send_to_user(string $maxUserId, string $text): bool
+{
+    if (!defined('MAX_BOT_TOKEN') || MAX_BOT_TOKEN === '') {
+        error_log('max_send_to_user: MAX_BOT_TOKEN не задан в config.php');
+        return false;
+    }
+
+    return max_api_request('/messages', ['user_id' => $maxUserId], ['text' => $text]);
+}
+
 /** Один запрос к MAX Bot API. true — если ответ 2xx. */
 function max_api_request(string $path, array $query, array $jsonBody): bool
 {
