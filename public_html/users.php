@@ -94,14 +94,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'toggl
     } else {
         flash('error', 'Нельзя отключить собственную учётную запись.');
     }
-    redirect('users.php');
+    redirect('users.php?tab=' . (string) ($_POST['tab'] ?? ''));
 }
 
-// Вкладки: с доступом на сайт / без доступа (слесари)
-$tab = ($_GET['tab'] ?? 'staff') === 'fitters' ? 'fitters' : 'staff';
+// Удаление — решение владельца 08.10.2026: для случайных/дублирующих карточек,
+// чтобы не копились и не путали. Настоящую историю (отчёты, задачи) удалить
+// не даст сама база — внешний ключ откажет раньше, чем мы успеем что-то
+// стереть, и это правильно: для сотрудника с историей есть «Отключить».
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
+    csrf_verify();
+    $targetId = (int) ($_POST['user_id'] ?? 0);
+    if (!$targetId || $targetId === (int) $user['id']) {
+        flash('error', 'Нельзя удалить собственную учётную запись.');
+        redirect('users.php?tab=' . (string) ($_POST['tab'] ?? ''));
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM user_objects WHERE user_id = ?')->execute([$targetId]);
+        try {
+            $pdo->prepare('DELETE FROM user_max_accounts WHERE user_id = ?')->execute([$targetId]);
+        } catch (PDOException $ex) {
+            // таблицы может не быть на старых установках — это не причина сорвать удаление
+        }
+        $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$targetId]);
+        $pdo->commit();
+        flash('success', 'Сотрудник удалён.');
+    } catch (PDOException $ex) {
+        $pdo->rollBack();
+        flash('error', $ex->getCode() === '23000'
+            ? 'Нельзя удалить — есть связанная история (отчёты, задачи и т.п.). Отключите учётную запись вместо удаления.'
+            : ('Ошибка удаления: ' . $ex->getMessage()));
+    }
+    redirect('users.php?tab=' . (string) ($_POST['tab'] ?? ''));
+}
 
-$sql = "SELECT * FROM users WHERE role " . ($tab === 'fitters' ? '=' : '!=') . " 'fitter'
-        ORDER BY FIELD(role,'admin','operations','manager','mechanic','fitter'), full_name ASC";
+// Вкладки: с доступом на сайт / без доступа (слесари) / отключённые.
+// Отключённых раньше показывали вперемешку с активными на тех же двух
+// вкладках — отсюда и путаница, про которую говорил владелец 08.10.2026.
+// Теперь они уходят в архив и с общих вкладок не видны вовсе.
+$tab = in_array($_GET['tab'] ?? '', ['staff', 'fitters', 'archive'], true) ? $_GET['tab'] : 'staff';
+
+if ($tab === 'archive') {
+    $sql = "SELECT * FROM users WHERE is_active = 0
+            ORDER BY FIELD(role,'admin','operations','manager','mechanic','fitter'), full_name ASC";
+} else {
+    $sql = "SELECT * FROM users WHERE role " . ($tab === 'fitters' ? '=' : '!=') . " 'fitter' AND is_active = 1
+            ORDER BY FIELD(role,'admin','operations','manager','mechanic','fitter'), full_name ASC";
+}
 $users = db()->query($sql)->fetchAll();
 
 require __DIR__ . '/includes/header.php';
@@ -117,6 +157,7 @@ require __DIR__ . '/includes/header.php';
 <div class="report-tabs">
     <a href="users.php?tab=staff" class="report-tab <?= $tab === 'staff' ? 'active' : '' ?>">С доступом на сайт</a>
     <a href="users.php?tab=fitters" class="report-tab <?= $tab === 'fitters' ? 'active' : '' ?>">Слесари</a>
+    <a href="users.php?tab=archive" class="report-tab <?= $tab === 'archive' ? 'active' : '' ?>">Архив</a>
 </div>
 
 <div class="table-wrap">
@@ -124,7 +165,7 @@ require __DIR__ . '/includes/header.php';
     <thead>
         <tr>
             <th>ФИО</th>
-            <?php if ($tab === 'staff'): ?><th>Логин</th><?php endif; ?>
+            <?php if ($tab !== 'fitters'): ?><th>Логин</th><?php endif; ?>
             <th>Роль</th>
             <th>Объекты</th>
             <th>Телефон</th>
@@ -148,7 +189,7 @@ require __DIR__ . '/includes/header.php';
                     <?php endif; ?>
                 <?php endif; ?>
             </td>
-            <?php if ($tab === 'staff'): ?><td><?= e($u['username'] ?? '—') ?></td><?php endif; ?>
+            <?php if ($tab !== 'fitters'): ?><td><?= e($u['username'] ?? '—') ?></td><?php endif; ?>
             <td><?= e(role_label($u['role'])) ?></td>
             <td><?= in_array($u['role'], ['mechanic','fitter'], true) ? e(user_objects_label((int) $u['id'])) : '—' ?></td>
             <td><?= e($u['phone'] ?? '—') ?></td>
@@ -168,7 +209,15 @@ require __DIR__ . '/includes/header.php';
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="toggle_active">
                         <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                        <input type="hidden" name="tab" value="<?= e($tab) ?>">
                         <button type="submit" class="btn-link"><?= $u['is_active'] ? 'Отключить' : 'Включить' ?></button>
+                    </form>
+                    · <form method="post" class="inline-form" onsubmit="return confirm('Удалить сотрудника «<?= e(addslashes($u['full_name'])) ?>» безвозвратно? Если есть история (отчёты, задачи) — не удалится, появится отказ.');">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="delete">
+                        <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                        <input type="hidden" name="tab" value="<?= e($tab) ?>">
+                        <button type="submit" class="btn-link" style="color:var(--danger);">Удалить</button>
                     </form>
                 <?php endif; ?>
             </td>
