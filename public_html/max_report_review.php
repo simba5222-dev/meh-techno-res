@@ -81,10 +81,17 @@ if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateF
     }
 }
 
+// Ставка известна, только если её выбрали в той же форме — не выдумываем
+// её для «не принят», там rate_fraction не пишется (см. выше).
+$rateSuffix = '';
+if (in_array($verdict, ['approved', 'partial'], true) && array_key_exists($rateFraction, rate_fraction_options())) {
+    $rateSuffix = ' Ставка: ' . rate_fraction_label($rateFraction) . '.';
+}
+
 $verdictText = match ($verdict) {
-    'approved' => 'Отчёт принят.',
+    'approved' => 'Отчёт принят.' . $rateSuffix,
     'rejected' => 'Отчёт не принят: ' . $comment,
-    'partial' => 'Принято частично: ' . $comment,
+    'partial' => 'Принято частично: ' . $comment . $rateSuffix,
 };
 $notified = max_send_reply($report['max_chat_id'], $verdictText, $report['max_message_id']);
 

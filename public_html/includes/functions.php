@@ -456,6 +456,7 @@ function rate_fraction_label(string $code): string
 {
     return match ($code) {
         'half' => '1/2',
+        'two_thirds' => '2/3',
         'zero' => '0',
         default => 'целая ставка',
     };
@@ -466,6 +467,7 @@ function rate_fraction_value(string $code): float
 {
     return match ($code) {
         'half' => 0.5,
+        'two_thirds' => 2 / 3,
         'zero' => 0.0,
         default => 1.0,
     };
@@ -476,6 +478,7 @@ function rate_fraction_glyph(string $code): string
 {
     return match ($code) {
         'half' => '½',
+        'two_thirds' => '⅔',
         'zero' => '0',
         default => '',
     };
@@ -484,7 +487,7 @@ function rate_fraction_glyph(string $code): string
 /** Все варианты доли ставки, код => подпись — для select */
 function rate_fraction_options(): array
 {
-    return ['full' => 'Целая ставка', 'half' => '1/2', 'zero' => '0'];
+    return ['full' => 'Целая ставка', 'two_thirds' => '2/3', 'half' => '1/2', 'zero' => '0'];
 }
 
 /** Сумма дней (с учётом доли ставки) без лишних нулей после точки: 0, 10, 0.5, 0.33 */

@@ -42,7 +42,7 @@ function build_mechanic_report(PDO $pdo, string $fromDT, string $toDT, string $d
         $attStmt = $pdo->prepare(
             "SELECT user_id, SUM(is_present) AS present_days, COUNT(*) AS reported_days,
                     SUM(CASE WHEN is_present THEN
-                        CASE rate_fraction WHEN 'half' THEN 0.5 WHEN 'zero' THEN 0 ELSE 1 END
+                        CASE rate_fraction WHEN 'half' THEN 0.5 WHEN 'two_thirds' THEN 0.6667 WHEN 'zero' THEN 0 ELSE 1 END
                     ELSE 0 END) AS payable_days
              FROM daily_reports WHERE report_date BETWEEN ? AND ? GROUP BY user_id"
         );
