@@ -52,6 +52,15 @@ if ((int) $report['user_id'] === (int) $user['id']) {
     flash('error', 'Нельзя проверять собственное сообщение.');
     redirect($returnTo);
 }
+if ($report['review_status'] !== 'pending') {
+    // Защита от повторной проверки: форма должна скрываться сама (см.
+    // daily_report_view.php), но старая открытая вкладка или «назад» в
+    // браузере всё равно шлёт тот же POST — без этой проверки отчёт
+    // переодобрялся заново и в MAX уходило повторное уведомление с
+    // новой долей ставки. Решение владельца 08.10.2026.
+    flash('error', 'Это сообщение уже проверено — повторная проверка не выполнена.');
+    redirect($returnTo);
+}
 
 $upd = db()->prepare(
     'UPDATE max_reports SET review_status = ?, review_comment = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?'

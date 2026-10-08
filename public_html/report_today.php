@@ -162,6 +162,14 @@ require __DIR__ . '/includes/header.php';
                     <button type="submit" name="verdict" value="rejected" class="btn btn-danger">Не принято</button>
                 </form>
             <?php endif; ?>
+            <?php if ($r['report_date'] === date('Y-m-d')): ?>
+                <form method="post" action="max_report_move_date.php" class="inline-form-row"
+                      onsubmit="return confirm('Перенести это сообщение на вчера? Отменить перенос будет нельзя.');">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+                    <button type="submit" class="btn">Это за вчера — перенести</button>
+                </form>
+            <?php endif; ?>
         </div>
     <?php endforeach; ?>
     </div>

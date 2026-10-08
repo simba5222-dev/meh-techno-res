@@ -182,7 +182,7 @@ require __DIR__ . '/includes/header.php';
                 <?php if ($m['review_comment']): ?>
                     <p class="hint">Комментарий: <?= nl2br(e($m['review_comment'])) ?></p>
                 <?php endif; ?>
-                <?php if (!$isOwn): ?>
+                <?php if (!$isOwn && $m['review_status'] === 'pending'): ?>
                     <form method="post" action="max_report_review.php" class="review-form">
                         <?= csrf_field() ?>
                         <input type="hidden" name="report_id" value="<?= (int) $m['id'] ?>">
@@ -208,6 +208,15 @@ require __DIR__ . '/includes/header.php';
                             <button type="button" class="btn" data-rate-cancel>Назад</button>
                         </div>
                         <?php endif; ?>
+                    </form>
+                <?php endif; ?>
+                <?php if (!$isOwn && $m['report_date'] === date('Y-m-d')): ?>
+                    <form method="post" action="max_report_move_date.php" class="inline-form-row"
+                          onsubmit="return confirm('Перенести это сообщение на вчера? Отменить перенос будет нельзя.');">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="report_id" value="<?= (int) $m['id'] ?>">
+                        <input type="hidden" name="return_to" value="<?= e($returnParam) ?>">
+                        <button type="submit" class="btn">Это за вчера — перенести</button>
                     </form>
                 <?php endif; ?>
             </div>
