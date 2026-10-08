@@ -78,6 +78,16 @@ try {
     redirect($returnTo);
 }
 
+// Метка «отчёт сдан на следующий день» — отдельно от основного переноса:
+// late_reported появляется миграцией archive/db-2026-10-08/, без неё просто
+// не отмечаем, перенос самой даты уже случился и откатывать его не за что.
+try {
+    $pdo->prepare('UPDATE daily_reports SET late_reported = 1 WHERE user_id = ? AND report_date = ?')
+        ->execute([(int) $report['user_id'], $yesterday]);
+} catch (PDOException $ex) {
+    // колонки ещё нет — отметка появится после миграции
+}
+
 log_daily_report_change(
     (int) $report['user_id'], $yesterday, (int) $user['id'],
     null, null, null, null,

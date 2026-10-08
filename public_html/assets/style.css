@@ -378,6 +378,10 @@ dialog.modal form .form-row { margin-bottom: 0; }
 .ts-absent { background: var(--danger-bg); color: var(--danger); }
 .ts-empty { color: var(--text-muted); }
 .ts-pending { background: var(--warn-bg); color: var(--warn); }
+/* Отчёт сдан на следующий день (перенесён с сегодня на вчера) — метка
+   поверх обычного цвета ячейки, не вместо него: присутствие видно, и то,
+   что отчёт опоздал, тоже. Решение владельца 08.10.2026. */
+.ts-late { box-shadow: inset 0 0 0 2px var(--warn); }
 .report-attachments { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .report-thumb { width: 90px; height: 90px; object-fit: cover; border-radius: 8px; border: 1px solid #dce2ea; }
 .timesheet-cell a { color: inherit; text-decoration: none; display: block; }

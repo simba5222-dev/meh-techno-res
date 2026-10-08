@@ -17,11 +17,21 @@ function render_timesheet_row(array $person, int $year, int $month, int $daysInM
         $cell = $grid[$uid][$d] ?? null;
         $pendingCount = $pendingGrid[$uid][$d] ?? 0;
         $cellClass = $cell ? ($pendingCount > 0 ? 'ts-pending' : ($cell['is_present'] ? 'ts-present' : 'ts-absent')) : 'ts-empty';
+        // Отчёт сдан на следующий день (перенесён механиком с сегодня на
+        // вчера) — пока предупредительная мера, ставка не трогается, только
+        // цвет в табеле. Решение владельца 08.10.2026.
+        $isLate = !empty($cell['late_reported']);
+        if ($isLate) {
+            $cellClass .= ' ts-late';
+        }
         $dateStr = sprintf('%04d-%02d-%02d', $year, $month, $d);
         $rateCode = $cell['rate_fraction'] ?? 'full';
         $rateGlyph = ($cell && $cell['is_present']) ? ($rateCode === 'full' ? '1' : rate_fraction_glyph($rateCode)) : '';
         $mark = $cell ? ($cell['is_present'] ? '✓' : '×') : '';
         $cellTitle = $cell && $cell['is_present'] ? rate_fraction_label($rateCode) : '';
+        if ($isLate) {
+            $cellTitle = ($cellTitle ? $cellTitle . ' — ' : '') . 'отчёт сдан на следующий день';
+        }
         if ($cell && $cell['summary']) {
             $cellTitle = $cellTitle ? ($cellTitle . ' — ' . $cell['summary']) : $cell['summary'];
         }
