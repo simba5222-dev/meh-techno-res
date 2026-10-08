@@ -51,10 +51,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
     $username = trim($_POST['username'] ?? '');
     $newPassword = (string) ($_POST['new_password'] ?? '');
     $selectedObjects = array_map('intval', (array) ($_POST['object_ids'] ?? []));
+    $vakhtaPattern = trim($_POST['vakhta_pattern'] ?? '');
+    $vakhtaStart = trim($_POST['vakhta_start'] ?? '');
 
     if ($fullName === '') $errors[] = 'Укажите ФИО.';
     if (!in_array($role, $roleChoices, true)) $errors[] = 'Некорректная роль.';
     if ($newPassword !== '' && strlen($newPassword) < 6) $errors[] = 'Новый пароль должен быть не короче 6 символов.';
+    if ($vakhtaPattern !== '' && !array_key_exists($vakhtaPattern, vakhta_patterns())) {
+        $errors[] = 'Некорректный вахтовый график.';
+    }
+    if ($vakhtaStart !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $vakhtaStart)) {
+        $errors[] = 'Дата начала вахты — в формате даты.';
+    }
+    // Вахта есть и у механиков, и у слесарей (решение владельца 08.10.2026) —
+    // у остальных ролей это поле не имеет смысла, обнуляем.
+    if (!in_array($role, ['mechanic', 'fitter'], true)) {
+        $vakhtaPattern = null;
+        $vakhtaStart = null;
+    } else {
+        $vakhtaPattern = $vakhtaPattern !== '' ? $vakhtaPattern : null;
+        $vakhtaStart = $vakhtaStart !== '' ? $vakhtaStart : null;
+    }
 
     if ((int) $target['id'] === (int) $admin['id'] && $role !== 'admin') {
         $errors[] = 'Нельзя понизить роль собственной учётной записи.';
@@ -111,6 +128,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
                 set_user_objects($id, []);
             }
 
+            // Отдельно и не фатально: vakhta_pattern/vakhta_start появляются
+            // миграцией archive/db-2026-10-08/migration_vakhta_schedule.sql —
+            // без неё остальное сохранение не должно срываться.
+            try {
+                $pdo->prepare('UPDATE users SET vakhta_pattern=?, vakhta_start=? WHERE id=?')
+                    ->execute([$vakhtaPattern, $vakhtaStart, $id]);
+            } catch (PDOException $ex) {
+                // колонок ещё нет — график сохранится после миграции
+            }
+
             $pdo->commit();
 
             // Отправляем новый пароль в MAX, только когда он реально новый —
@@ -155,6 +182,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'link_
     $target['phone'] = $phone;
     $target['role'] = $role;
     $target['username'] = $username;
+    $target['vakhta_pattern'] = $vakhtaPattern;
+    $target['vakhta_start'] = $vakhtaStart;
 }
 
 $isSelf = (int) $target['id'] === (int) $admin['id'];
@@ -222,6 +251,31 @@ require __DIR__ . '/includes/header.php';
         <?php endif; ?>
     </div>
 
+    <div id="vakhtaFields">
+        <div class="form-row">
+            <label>Вахтовый график
+                <select name="vakhta_pattern">
+                    <option value="">— не задан —</option>
+                    <?php foreach (vakhta_patterns() as $code => $label): ?>
+                        <option value="<?= e($code) ?>" <?= ($target['vakhta_pattern'] ?? '') === $code ? 'selected' : '' ?>><?= e($label) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <label>Дата начала текущей вахты
+                <input type="date" name="vakhta_start" value="<?= e($target['vakhta_start'] ?? '') ?>">
+            </label>
+        </div>
+        <?php $vStatus = vakhta_status($target['vakhta_pattern'] ?? null, $target['vakhta_start'] ?? null); ?>
+        <?php if ($vStatus): ?>
+            <p class="hint">
+                Сейчас: <b><?= $vStatus['on_shift'] ? 'на вахте' : 'в отпуске (межвахтовый отдых)' ?></b>,
+                день <?= (int) $vStatus['day_in_cycle'] ?> цикла —
+                <?= $vStatus['on_shift'] ? 'отпуск' : 'вахта' ?> с <?= e(fmt_date($vStatus['phase_ends'])) ?>
+                (через <?= (int) $vStatus['days_left'] ?> дн.)
+            </p>
+        <?php endif; ?>
+    </div>
+
     <button type="submit" class="btn btn-primary">Сохранить</button>
 </form>
 
@@ -281,13 +335,16 @@ require __DIR__ . '/includes/header.php';
     var passwordField = document.getElementById('passwordField');
     var usernameField = document.getElementById('usernameField');
     var objectFields = document.getElementById('objectFields');
+    var vakhtaFields = document.getElementById('vakhtaFields');
     if (!roleSelect) { return; }
 
     function sync() {
         var role = roleSelect.value;
+        var isFieldWorker = (role === 'mechanic' || role === 'fitter');
         passwordField.style.display = (role === 'fitter') ? 'none' : '';
         usernameField.style.display = (role === 'fitter') ? 'none' : '';
-        objectFields.style.display = (role === 'mechanic' || role === 'fitter') ? '' : 'none';
+        objectFields.style.display = isFieldWorker ? '' : 'none';
+        vakhtaFields.style.display = isFieldWorker ? '' : 'none';
         if (role === 'fitter') {
             passwordField.querySelectorAll('input').forEach(function (i) { i.value = ''; });
             usernameField.querySelectorAll('input').forEach(function (i) { i.value = ''; });

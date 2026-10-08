@@ -30,6 +30,7 @@ $currentPage = basename($_SERVER['SCRIPT_NAME']);
         <?php if (has_full_access()): ?>
             <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php','task_create.php','task_edit.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Задачи</a>
             <a href="timesheet.php" class="<?= in_array($currentPage, ['timesheet.php','daily_report_history.php']) ? 'active' : '' ?>"><?= nav_icon('calendar') ?>Табель</a>
+            <a href="vakhta.php" class="<?= $currentPage === 'vakhta.php' ? 'active' : '' ?>"><?= nav_icon('users') ?>Вахта</a>
             <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>"><?= nav_icon('check-o') ?>Проверка отчётов</a>
             <div class="nav-group-label">Управление</div>
             <a href="objects.php" class="<?= $currentPage === 'objects.php' ? 'active' : '' ?>"><?= nav_icon('pin') ?>Объекты</a>
@@ -40,6 +41,7 @@ $currentPage = basename($_SERVER['SCRIPT_NAME']);
         <?php elseif ($user['role'] === 'mechanic'): ?>
             <a href="tasks.php" class="<?= in_array($currentPage, ['tasks.php','task_view.php','task_create.php','task_edit.php']) ? 'active' : '' ?>"><?= nav_icon('check-sq') ?>Мои задачи</a>
             <a href="timesheet.php" class="<?= $currentPage === 'timesheet.php' ? 'active' : '' ?>"><?= nav_icon('calendar') ?>Табель</a>
+            <a href="vakhta.php" class="<?= $currentPage === 'vakhta.php' ? 'active' : '' ?>"><?= nav_icon('users') ?>Вахта</a>
             <a href="report_today.php" class="<?= $currentPage === 'report_today.php' ? 'active' : '' ?>"><?= nav_icon('check-o') ?>Мой отчёт</a>
             <a href="equipment.php" class="<?= in_array($currentPage, ['equipment.php','equipment_view.php']) ? 'active' : '' ?>"><?= nav_icon('truck') ?>Парк техники</a>
         <?php else: ?>

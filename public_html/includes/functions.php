@@ -490,6 +490,69 @@ function rate_fraction_options(): array
     return ['full' => 'Целая ставка', 'two_thirds' => '2/3', 'half' => '1/2', 'zero' => '0'];
 }
 
+/** Варианты вахтового графика, код => подпись — для select */
+function vakhta_patterns(): array
+{
+    return [
+        '30/15' => '30 вахта / 15 дом',
+        '40/20' => '40 вахта / 20 дом',
+        '60/30' => '60 вахта / 30 дом',
+    ];
+}
+
+/**
+ * Фаза вахтового цикла на дату (по умолчанию — сегодня). null — график ещё
+ * не задан этому человеку. «В отпуске» здесь — межвахтовый отдых по
+ * графику (решение владельца 08.10.2026), а не ежегодный отпуск: тот,
+ * если понадобится вносить, живёт отдельным полем и на этот расчёт
+ * не влияет.
+ *
+ * Кто кого сменяет на объекте — сознательно не считаем: владелец попросил
+ * сперва продумать эту часть отдельно (08.10.2026), здесь только личный
+ * цикл конкретного человека.
+ */
+function vakhta_status(?string $pattern, ?string $startDate, ?string $onDate = null): ?array
+{
+    if (!$pattern || !$startDate || !str_contains($pattern, '/')) {
+        return null;
+    }
+    [$workDays, $restDays] = array_map('intval', explode('/', $pattern));
+    $cycleLen = $workDays + $restDays;
+    if ($cycleLen <= 0) {
+        return null;
+    }
+
+    try {
+        $start = new DateTimeImmutable($startDate);
+        $on = $onDate !== null ? new DateTimeImmutable($onDate) : new DateTimeImmutable('today');
+    } catch (Exception $ex) {
+        return null;
+    }
+
+    if ($on < $start) {
+        // График начинается в будущем — человек ещё не заступил.
+        return [
+            'on_shift' => false,
+            'day_in_cycle' => 0,
+            'phase_ends' => $startDate,
+            'days_left' => (int) $on->diff($start)->days,
+        ];
+    }
+
+    $daysPassed = (int) $start->diff($on)->days;
+    $dayInCycle = $daysPassed % $cycleLen;
+    $onShift = $dayInCycle < $workDays;
+    $daysLeftInPhase = ($onShift ? $workDays : $cycleLen) - $dayInCycle;
+    $phaseEnds = $on->modify("+$daysLeftInPhase days");
+
+    return [
+        'on_shift' => $onShift,
+        'day_in_cycle' => $dayInCycle + 1, // сотруднику понятнее «день 5», а не «день 4»
+        'phase_ends' => $phaseEnds->format('Y-m-d'),
+        'days_left' => $daysLeftInPhase,
+    ];
+}
+
 /** Сумма дней (с учётом доли ставки) без лишних нулей после точки: 0, 10, 0.5, 0.33 */
 function fmt_days(float $n): string
 {
