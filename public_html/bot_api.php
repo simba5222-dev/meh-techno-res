@@ -133,7 +133,27 @@ if ($dryRun) {
 
 $pdo = db();
 $userId = (int) $sender['id'];
-$today = date('Y-m-d');
+
+// report_date — необязательное поле, только для довосстановления отчётов,
+// потерянных при сбое сети между ботом и сайтом (03.11.2026): бот находит
+// исходное сообщение в истории MAX и присылает его повторно с настоящей
+// датой, вместо того чтобы задним числом записать её сегодняшней. Поле не
+// приходит от пользователя MAX, только от самого бота — доверяем ему, но
+// всё равно не шире месяца назад и не в будущее, на случай опечатки.
+$reportDateInput = trim((string) ($_POST['report_date'] ?? ''));
+if ($reportDateInput !== '') {
+    $parsed = DateTime::createFromFormat('Y-m-d', $reportDateInput);
+    $validRange = $parsed
+        && $parsed->format('Y-m-d') === $reportDateInput
+        && $reportDateInput <= date('Y-m-d')
+        && $reportDateInput >= date('Y-m-d', strtotime('-31 days'));
+    if (!$validRange) {
+        json_fail('bad_report_date', 400);
+    }
+    $today = $reportDateInput;
+} else {
+    $today = date('Y-m-d');
+}
 
 // Отмечаем присутствие на сегодня, текст сюда больше не пишем — он теперь
 // живёт отдельной строкой в max_reports (см. ниже), чтобы каждое сообщение
