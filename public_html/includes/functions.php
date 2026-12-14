@@ -553,6 +553,23 @@ function vakhta_status(?string $pattern, ?string $startDate, ?string $onDate = n
     ];
 }
 
+/**
+ * Короткая метка вахтового статуса рядом с именем — для «Бригад» в табеле
+ * (решение владельца 12.10.2026, минимальная версия «кто кого сменяет на
+ * объекте»: без явной пары в базе, просто видно, кто сейчас на месте).
+ * Пусто, если график не задан — не шумим там, где человек не на вахте.
+ */
+function vakhta_badge_html(array $person): string
+{
+    $status = vakhta_status($person['vakhta_pattern'] ?? null, $person['vakhta_start'] ?? null);
+    if (!$status) {
+        return '';
+    }
+    $label = $status['on_shift'] ? 'на вахте' : 'в отпуске до ' . fmt_date($status['phase_ends']);
+    $class = $status['on_shift'] ? 'badge-verified' : 'badge-progress';
+    return ' <span class="badge ' . $class . ' badge-sm">' . e($label) . '</span>';
+}
+
 /** Сумма дней (с учётом доли ставки) без лишних нулей после точки: 0, 10, 0.5, 0.33 */
 function fmt_days(float $n): string
 {

@@ -12,7 +12,7 @@ function render_timesheet_row(array $person, int $year, int $month, int $daysInM
 {
     $uid = (int) $person['id'];
     echo '<tr>';
-    echo '<td class="timesheet-name-col"><a href="daily_report_history.php?user_id=' . $uid . '">' . e($person['full_name']) . '</a></td>';
+    echo '<td class="timesheet-name-col"><a href="daily_report_history.php?user_id=' . $uid . '">' . e($person['full_name']) . '</a>' . vakhta_badge_html($person) . '</td>';
     for ($d = 1; $d <= $daysInMonth; $d++) {
         $cell = $grid[$uid][$d] ?? null;
         $pendingCount = $pendingGrid[$uid][$d] ?? 0;
@@ -201,7 +201,7 @@ $fitterObjects = $isFullAccess ? $crewObjects : $myCrewObjects;
         $mechanicsToShow = $isFullAccess ? $crew['mechanics'] : array_filter($crew['mechanics'], fn ($m) => (int) $m['id'] === (int) $user['id']);
     ?>
     <?php foreach ($mechanicsToShow as $m): $fitters = $crew['crew'][(int) $m['id']] ?? []; ?>
-        <p class="hint">Бригада механика <?= e($m['full_name']) ?></p>
+        <p class="hint">Бригада механика <?= e($m['full_name']) ?><?= vakhta_badge_html($m) ?></p>
         <div class="table-wrap">
         <table class="data-table timesheet-grid">
             <thead>
@@ -282,14 +282,14 @@ $fitterObjects = $isFullAccess ? $crewObjects : $myCrewObjects;
         <?php foreach ($crew['mechanics'] as $m):
             $fitters = $crew['crew'][(int) $m['id']] ?? []; ?>
             <div class="kanban-col kanban-col-droppable" data-supervisor-id="<?= (int) $m['id'] ?>">
-                <div class="kanban-col-head"><?= e($m['full_name']) ?> <span class="count"><?= count($fitters) ?></span></div>
+                <div class="kanban-col-head"><?= e($m['full_name']) ?><?= vakhta_badge_html($m) ?> <span class="count"><?= count($fitters) ?></span></div>
                 <div class="kanban-col-body">
                     <?php if (!$fitters): ?>
                         <div class="kanban-empty">пусто</div>
                     <?php endif; ?>
                     <?php foreach ($fitters as $f): ?>
                         <div class="task-card fitter-card" data-fitter-id="<?= (int) $f['id'] ?>">
-                            <div class="task-card-title"><?= e($f['full_name']) ?></div>
+                            <div class="task-card-title"><?= e($f['full_name']) ?><?= vakhta_badge_html($f) ?></div>
                             <div class="task-card-move">
                                 <select class="task-move-select fitter-move-select" data-fitter-id="<?= (int) $f['id'] ?>">
                                     <option value="">— выбрать механика —</option>
@@ -312,7 +312,7 @@ $fitterObjects = $isFullAccess ? $crewObjects : $myCrewObjects;
                 <?php endif; ?>
                 <?php foreach ($crew['unassigned'] as $f): ?>
                     <div class="task-card fitter-card" data-fitter-id="<?= (int) $f['id'] ?>">
-                        <div class="task-card-title"><?= e($f['full_name']) ?></div>
+                        <div class="task-card-title"><?= e($f['full_name']) ?><?= vakhta_badge_html($f) ?></div>
                         <div class="task-card-move">
                             <select class="task-move-select fitter-move-select" data-fitter-id="<?= (int) $f['id'] ?>">
                                 <option value="" selected>— выбрать механика —</option>

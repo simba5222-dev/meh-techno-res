@@ -208,6 +208,7 @@ tr[data-href]:hover td:first-child { color: var(--primary-dark); }
 .badge-progress { background: var(--warn-bg); color: var(--warn); }
 .badge-done { background: var(--accent2); color: var(--primary-dark); }
 .badge-verified { background: var(--success-bg); color: var(--success); }
+.badge-sm { padding: 2px 7px; font-size: 0.64rem; font-weight: 600; }
 .badge-rejected { background: var(--danger-bg); color: var(--danger); }
 .prio-low { background: var(--neutral-bg); color: #485267; }
 .prio-normal { background: var(--accent2); color: #2f5dcc; }
